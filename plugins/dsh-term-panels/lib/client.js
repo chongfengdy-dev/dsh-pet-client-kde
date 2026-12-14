@@ -9,17 +9,13 @@ window.__ModuleLoader__.load({
 		try { React = require("react"); } catch (e) {}
 
 		// ============================================================
-		// DSH 前端插件：终端悬浮面板 + Token 常驻 HUD
-		// - 右侧悬浮按钮：>_ 终端（点击弹出，点外部收起；面板可拖拽 + 可调大小）
+		// DSH 前端插件：Token 常驻 HUD + 侧栏增强（2026-11-10 移除终端）
 		// - Token HUD：常驻右上角半透明小框，可拖动，显示当日
 		//   输入/输出/缓存命中率/余额（余额经 3081 /api/balance 代理）
-		// - hash 通信：#dsh-open-term（客户端托盘/宠物菜单触发）
+		// - 已归档会话面板 / 侧栏隐藏规则 / 消息大纲 / 版本更新提示
 		// 纯 DOM 实现；主题跟随 dsh web（--dsw-alias-* 变量）
 		// ============================================================
 
-		const TERM_WS_URL = "ws://127.0.0.1:3081/ws";
-		const XTERM_JS = "http://127.0.0.1:3081/vendor/xterm/xterm.js";
-		const XTERM_FIT_JS = "http://127.0.0.1:3081/vendor/fit/addon-fit.js";
 		const BALANCE_URL = "http://127.0.0.1:3081/api/balance";
 		// v2.2 浏览器化：页面聚焦/可见 = 用户已看到回复 → 通知 3081 停绿闪回执
 		// （原 Nim WebView 版靠"窗口置前写 pet-ack.json"，浏览器方案由页面自己上报）
@@ -161,567 +157,123 @@ window.__ModuleLoader__.load({
 			document.querySelectorAll("[data-dsh-pwa-bar]").forEach((el) => el.remove());
 		});
 		const DOCK_ID = "dsh-panels-dock";
-		const TERM_PANEL_ID = "dsh-term-panel";
-		const TERM_HOST_ID = "dsh-term-host";
 		const HUD_ID = "dsh-token-hud";
-		const HASH_TERM = "#dsh-open-term";
-		const HUD_STORAGE_KEY = "dsh-token-hud-daily";
-		const PANEL_SIZE_KEY = "dsh-term-panel-size";
-		const TERM_SETTINGS_KEY = "dsh-term-panels-settings";
-		const TERM_FONTS_JS = [
-			{ name: "Consolas", value: 'Consolas, "Cascadia Mono", monospace' },
-			{ name: "Cascadia Mono", value: '"Cascadia Mono", Consolas, monospace' },
-			{ name: "Courier New", value: '"Courier New", monospace' },
-			{ name: "宋体", value: "SimSun, monospace" },
-			{ name: "微软雅黑", value: '"Microsoft YaHei", monospace' },
-			// 2026-09-05 定：普通霞鹜文楷不保留（终端用等宽更合适），只留等宽版
-			{ name: "霞鹜文楷等宽", value: '"LXGW WenKai Mono", "霞鹜文楷等宽", monospace' },   // 2026-09-05 新增项
-			{ name: "Fira Code", value: '"Fira Code", Consolas, monospace' },   // 2026-09-05 定（Ubuntu Mono 换 Fira Code）
-		];
-		// 界面字体选项（覆盖 dsh 的 --dsw-font-family；2026-08-27 用户需求：字型选择）
-		const UI_FONT_OPTIONS = [
-			{ name: "系统默认", value: "" },
-			{ name: "微软雅黑", value: '"Microsoft YaHei", "微软雅黑", sans-serif' },
-			{ name: "宋体", value: '"SimSun", "宋体", serif' },
-			{ name: "黑体", value: '"SimHei", "黑体", sans-serif' },
-			{ name: "楷体", value: '"KaiTi", "楷体", serif' },
-			{ name: "霞鹜文楷", value: '"LXGW WenKai", "霞鹜文楷", "KaiTi", serif' },
-			{ name: "苹方", value: '"PingFang SC", "苹方", sans-serif' },
-			{ name: "思源黑体", value: '"Noto Sans CJK SC", "Source Han Sans SC", sans-serif' },
-			{ name: "Consolas", value: '"Consolas", monospace' },
-			{ name: "Cascadia Mono", value: '"Cascadia Mono", monospace' },
-			{ name: "JetBrains Mono", value: '"JetBrains Mono", Consolas, monospace' },
-		];
-		// 界面字体应用（注入 CSS 覆盖字体变量；空值恢复系统默认）
-		function applyUiFont(value) {
-			let st = document.getElementById("dsh-ui-font-style");
-			if (!st) {
-				st = document.createElement("style");
-				st.id = "dsh-ui-font-style";
-				document.head.appendChild(st);
-			}
-			st.textContent = value
-				? ":root{--dsw-font-family:" + value + " !important;--ds-font-family-code:" + value + " !important}"
-					+ "body{font-family:" + value + " !important}"
-					+ "#" + HUD_ID + ",#" + HUD_ID + " span,#" + HUD_ID + " button{font-family:" + value + " !important}"   // 2026-09-05 HUD（含数字列/终端按钮）字体跟随设置
-				: "";
-		}
-		// 终端宿主/状态提升到模块顶层（2026-08-19：版本更新提示的 typeSudoRestart 在 apply 外需访问）
-		const termHost = document.createElement("div");
-		const termState = { term: null, fit: null, ws: null, initStarted: false };
-		// 2026-09-05 服务端设置恢复缓存（模块顶层，供 loadTermSettings/initTerminal 读取；服务端为权威）
-		let _serverSettingsCache = null;
-
+		// 界面字体设置已移除（2026-10-20）：dsh 0.2.1 自带「界面正文/代码/终端」分项字体设置，
+		// 插件不再注入 --dsw-font-family/body 覆盖，避免与官方设置打架。
 		function apply(ctx) {
 			const connection = ctx.connection;
 			if (document.getElementById(DOCK_ID)) return; // 已注入
 
-			// 注入标记（隐藏，防重复注入；2026-09-05 起终端入口收进 HUD 底部，不再独立悬浮：
-			// 独立钮与官方气泡大纲/设置等悬浮 UI 反复撞位）
+			// 注入标记（隐藏，防重复注入）
 			const dock = document.createElement("div");
 			dock.id = DOCK_ID;
 			dock.style.display = "none";
 			document.body.appendChild(dock);
 
-			// ---------- 终端面板（内嵌 xterm，直连 3081；可拖拽 + 可调大小，记忆几何） ----------
-			const termPanel = panel(TERM_PANEL_ID, ">_ 终端");
-			// 默认几何（2026-08-16 定稿：937x495 @ (201,110)）
-			const savedGeom = loadPanelGeom() || { x: 201, y: 110, w: 937, h: 495 };
-			if (savedGeom) {
-				termPanel.root.style.width = savedGeom.w + "px";
-				termPanel.root.style.height = savedGeom.h + "px";
-				termPanel.root.style.right = "auto";
-				termPanel.root.style.left = savedGeom.x + "px";
-				termPanel.root.style.top = savedGeom.y + "px";
-				termPanel.root.style.transform = "";
-			}
-			// 终端宿主容器（xterm 直接渲染进父页面——不用 iframe，透明/毛玻璃才生效）
-			// termHost 已提升为模块顶层变量（2026-08-19）
-			termHost.id = TERM_HOST_ID;
-			Object.assign(termHost.style, {
-				flex: "1", minHeight: "0", position: "relative", overflow: "hidden",
-			});
-			termPanel.body.appendChild(termHost);
-			document.body.appendChild(termPanel.root);
-			// 懒初始化终端（首次打开时加载 xterm.js + 建实例 + 连 WS，之后保持会话）
-			// termState 已提升为模块顶层变量（2026-08-19）
-			injectTermStyle();
-			// ---------- 终端设置（⚙：自定义颜色 + 透明度 + 字号 + 字体，右下角按钮） ----------
-			const termSettings = loadTermSettings();
-			const settingsBtn = document.createElement("button");
-			Object.assign(settingsBtn.style, {
-				position: "absolute", right: "8px", bottom: "8px", zIndex: "5",
-				cursor: "pointer", border: "1px solid var(--dsw-alias-border-l2)",
-				background: "var(--dsw-alias-bg-layer-2)",
-				color: "var(--dsw-alias-label-secondary)",
-				fontSize: "18px", lineHeight: "1", padding: "7px 11px", borderRadius: "9px",   // 2026-09-05 加大
-				opacity: ".6", transition: "opacity .15s",
-			});
-			settingsBtn.textContent = "⚙";
-			settingsBtn.title = "终端设置";
-			settingsBtn.addEventListener("mouseenter", () => { settingsBtn.style.opacity = "1"; });
-			settingsBtn.addEventListener("mouseleave", () => { settingsBtn.style.opacity = ".55"; });
-			settingsBtn.addEventListener("click", (e) => {
-				e.stopPropagation();
-				termSettingsPanel.style.display =
-					termSettingsPanel.style.display === "none" ? "block" : "none";
-			});
-			termPanel.root.appendChild(settingsBtn);
-			// ---------- 界面字体（系统字库枚举 + 选择即应用；2026-08-27 用户需求：放入设置面板）
-			// 2026-09-05 并入 termSettings（服务端持久化，客户端重启可记住） ----------
-			let uiFont = termSettings.uiFont || "";
-			let sysFonts = null;   // 系统字体列表（懒加载缓存）
-			// 2026-09-05 服务端恢复后同步设置面板下拉框：通知 uiFont 变化
-			const UI_FONT_CHANGE_EVT = "dsh-ui-font-change";
-			function notifyUiFontChange() {
-				try { window.dispatchEvent(new CustomEvent(UI_FONT_CHANGE_EVT, { detail: { uiFont } })); } catch (e) {}
-			}
-			async function loadSystemFonts() {
-				if (sysFonts) return sysFonts;
-				const names = [];
-				try {
-					if (window.queryLocalFonts) {
-						const fonts = await window.queryLocalFonts();
-						const seen = new Set();
-						for (const f of fonts) {
-							const family = (f.family || "").trim();
-							if (family && !seen.has(family)) { seen.add(family); names.push(family); }
-						}
-					}
-				} catch (e) { /* 权限拒绝/不支持 → 回退候选项 */ }
-				if (names.length === 0) {
-					for (const o of UI_FONT_OPTIONS) if (o.value) names.push(o.name);
-				}
-				names.sort((a, b) => a.localeCompare(b, "zh"));
-				sysFonts = names;
-				return names;
-			}
-			function pickFont(value) {
-				uiFont = value;
-				termSettings.uiFont = value;
-				applyUiFont(uiFont);
-				applyTermSettings();   // 2026-09-05 持久化到服务端 + 已开 xterm 同步字体
-			}
-			// ---------- 设置页"界面字体" section（React 正规注册，同 dshmarket 方案；2026-08-27 用户需求） ----------
-			function buildSettingsFontEntry() {
-				if (!React || !ctx.slots) return;
-				try {
-					// 字体设置 React 组件（闭包共享 applyUiFont/loadSystemFonts）
-					function FontSection() {
-						const [font, setFont] = React.useState(uiFont);
-						const [fonts, setFonts] = React.useState([]);
-						React.useEffect(() => { loadSystemFonts().then((f) => setFonts(f)); }, []);
-						// 2026-09-05 服务端恢复后同步下拉框显示（避免显示“系统默认”而实际已应用自定义字体）
-						React.useEffect(() => {
-							const onUiFontChange = (e) => {
-								const d = e.detail || {};
-								if (typeof d.uiFont === "string") setFont(d.uiFont);
-							};
-							window.addEventListener(UI_FONT_CHANGE_EVT, onUiFontChange);
-							return () => window.removeEventListener(UI_FONT_CHANGE_EVT, onUiFontChange);
-						}, []);
-						const sel = React.createElement("select", {
-							value: font,
-							onChange: (e) => { const v = e.target.value; setFont(v); pickFont(v); },
-							style: { width: "100%", padding: "7px 10px", borderRadius: "8px",
-								border: "1px solid var(--dsw-alias-border-l2)",
-								background: "var(--dsw-alias-bg-layer-2)",
-								color: "var(--dsw-alias-label-primary)", fontSize: "14px" },
-						}, React.createElement("option", { value: "" }, "系统默认"),
-							fonts.map((f) => React.createElement("option",
-								{ value: '"' + f + '", sans-serif', style: { fontFamily: '"' + f + '"' } }, f)));
-						const preview = React.createElement("div",
-							{ style: { margin: "1px 0 22px", fontFamily: font || "system-ui, 'Segoe UI', sans-serif", fontSize: "14px" } },
-							"The quick brown fox jumps over the lazy dog");
-						const label = (txt) => React.createElement("div",
-							{ style: { fontSize: "13px", color: "var(--dsw-alias-label-secondary)", marginBottom: "8px" } }, txt);
-						const fontGroup = React.createElement("div", { style: { marginBottom: "22px" } }, label("字体"), sel);
-						return React.createElement("div", null, fontGroup, preview);
-					}
-					ctx.slots.inject("settings.section", () => {
-						const off = ctx.slots.register({
-							name: "settings.section",
-							id: "dsh-ui-font",
-							order: 45,
-							label: () => "界面",
-						}, () => React.createElement(FontSection));
-						return off;
-					});
-				} catch (e) { /* section 注册失败静默（不崩） */ }
-			}
-			buildSettingsFontEntry();
-			// 设置浮层（面板右上方）
-			const termSettingsPanel = document.createElement("div");
-			termSettingsPanel.id = "dsh-term-settings-panel";
-			Object.assign(termSettingsPanel.style, {
-				position: "fixed", zIndex: "99996", display: "none",
-				width: "240px", padding: "10px 12px",
-				background: "var(--dsw-alias-bg-layer-2)",
-				border: "1px solid var(--dsw-alias-border-l2)",
-				borderRadius: "8px",
-				boxShadow: "0 8px 24px rgba(0,0,0,.3)",
-				color: "var(--dsw-alias-label-primary)",
-				fontFamily: 'system-ui, "Segoe UI", sans-serif',
-				fontSize: "12px",
-			});
-			const sRow = (label) => {
-				const d = document.createElement("div");
-				Object.assign(d.style, { display: "flex", alignItems: "center", gap: "8px", marginBottom: "8px" });
-				const l = document.createElement("span");
-				l.style.color = "var(--dsw-alias-label-secondary)";
-				l.style.width = "56px";
-				l.textContent = label;
-				d.appendChild(l);
-				return d;
-			};
-			const TERM_BG_THEMES = [
-				{ name: "深色", bg: "#0d1117" },
-				{ name: "纯黑", bg: "#000000" },
-				{ name: "浅色", bg: "#f6f8fa" },
-				{ name: "护眼绿", bg: "#c7edcc" },
-				{ name: "琥珀", bg: "#2b1d0e" },
-			];
-			// 色板
-			const bgRow = sRow("背景色");
-			const swatches = document.createElement("div");
-			Object.assign(swatches.style, { display: "flex", gap: "5px", flexWrap: "wrap", flex: "1" });
-			const renderSwatches = () => {
-				swatches.textContent = "";
-				TERM_BG_THEMES.forEach((t) => {
-					const sw = document.createElement("div");
-					Object.assign(sw.style, {
-						width: "22px", height: "22px", borderRadius: "5px", cursor: "pointer",
-						background: t.bg, border: t.bg === termSettings.bg ? "2px solid var(--dsw-alias-state-business-primary)" : "2px solid transparent",
-						boxShadow: "inset 0 0 0 1px rgba(128,128,128,.3)",
-					});
-					sw.title = t.name;
-					sw.addEventListener("click", (e) => {
-						e.stopPropagation();
-						termSettings.bg = t.bg;
-						renderSwatches();
-						applyTermSettings();
-					});
-					swatches.appendChild(sw);
-				});
-				// 自定义色
-				const customBgInput2 = document.createElement("input");
-				customBgInput2.type = "color";
-				customBgInput2.value = termSettings.bg;
-				Object.assign(customBgInput2.style, { width: "22px", height: "22px", border: "none", padding: "0", background: "none", cursor: "pointer" });
-				customBgInput2.addEventListener("input", (e) => {
-					e.stopPropagation();
-					termSettings.bg = customBgInput2.value;
-					applyTermSettings();
-				});
-				swatches.appendChild(customBgInput2);
-			};
-			renderSwatches();
-			bgRow.appendChild(swatches);
-			// 透明度
-			const alphaRow = sRow("透明度");
-			const alphaInput = document.createElement("input");
-			alphaInput.type = "range";
-			alphaInput.min = "0";
-			alphaInput.max = "100";
-			alphaInput.step = "5";
-			alphaInput.value = String(termSettings.alpha);
-			const alphaVal = document.createElement("span");
-			alphaVal.style.fontFamily = 'Consolas, monospace';
-			alphaVal.textContent = String(termSettings.alpha) + "%";
-			alphaRow.appendChild(alphaInput);
-			alphaRow.appendChild(alphaVal);
-			// 字号
-			const sizeRow = sRow("字号");
-			const sizeInput = document.createElement("input");
-			sizeInput.type = "range";
-			sizeInput.min = "11";
-			sizeInput.max = "20";
-			sizeInput.step = "1";
-			sizeInput.value = String(termSettings.fontSize);
-			const sizeVal = document.createElement("span");
-			sizeVal.style.fontFamily = 'Consolas, monospace';
-			sizeVal.textContent = String(termSettings.fontSize);
-			sizeRow.appendChild(sizeInput);
-			sizeRow.appendChild(sizeVal);
-			// 字体
-			const fontRow = sRow("字体");
-			const fontSel = document.createElement("select");
-			Object.assign(fontSel.style, { flex: "1", background: "var(--dsw-alias-bg-layer-3, var(--dsw-alias-bg-layer-1))", color: "var(--dsw-alias-label-primary)", border: "1px solid var(--dsw-alias-border-l2)", borderRadius: "5px", padding: "3px" });
-			const TERM_FONTS = TERM_FONTS_JS;
-			TERM_FONTS.forEach((f, i) => {
-				const op = document.createElement("option");
-				op.value = String(i);
-				op.textContent = f.name;
-				fontSel.appendChild(op);
-			});
-			fontSel.value = String(termSettings.fontIdx);
-			fontRow.appendChild(fontSel);
-			// 背景图片（选择/清除）
-			const imgRow = sRow("图片");
-			const imgPickBtn = document.createElement("button");
-			Object.assign(imgPickBtn.style, {
-				flex: "1", cursor: "pointer", border: "1px solid var(--dsw-alias-border-l2)",
-				background: "var(--dsw-alias-bg-layer-3, var(--dsw-alias-bg-layer-1))",
-				color: "var(--dsw-alias-label-primary)", borderRadius: "5px", padding: "3px 8px",
-			});
-			imgPickBtn.textContent = termSettings.bgImage ? "更换图片" : "选择图片";
-			const imgClearBtn = document.createElement("button");
-			Object.assign(imgClearBtn.style, {
-				flex: "1", cursor: "pointer", border: "1px solid var(--dsw-alias-border-l2)",
-				background: "var(--dsw-alias-bg-layer-3, var(--dsw-alias-bg-layer-1))",
-				color: "var(--dsw-alias-label-primary)", borderRadius: "5px", padding: "3px 8px",
-			});
-			imgClearBtn.textContent = "清除图片";
-			const bgFileInput = document.createElement("input");
-			bgFileInput.type = "file";
-			bgFileInput.accept = "image/*";
-			bgFileInput.style.display = "none";
-			imgRow.appendChild(imgPickBtn);
-			imgRow.appendChild(imgClearBtn);
-			// 图片透明度（有图片时可用）
-			const imgAlphaRow = sRow("图透明度");
-			const imgAlphaInput = document.createElement("input");
-			imgAlphaInput.type = "range";
-			imgAlphaInput.min = "0";
-			imgAlphaInput.max = "100";
-			imgAlphaInput.step = "5";
-			imgAlphaInput.value = String(termSettings.bgImageAlpha);
-			const imgAlphaVal = document.createElement("span");
-			imgAlphaVal.style.fontFamily = 'Consolas, monospace';
-			imgAlphaVal.textContent = String(termSettings.bgImageAlpha) + "%";
-			imgAlphaRow.appendChild(imgAlphaInput);
-			imgAlphaRow.appendChild(imgAlphaVal);
-			const syncImgUI = () => {
-				imgPickBtn.textContent = termSettings.bgImage ? "更换图片" : "选择图片";
-				const has = !!termSettings.bgImage;
-				imgAlphaInput.disabled = !has;
-				imgAlphaVal.style.opacity = has ? 1 : .4;
-			};
-			syncImgUI();
-			imgPickBtn.addEventListener("click", (e) => { e.stopPropagation(); bgFileInput.click(); });
-			imgClearBtn.addEventListener("click", (e) => {
-				e.stopPropagation();
-				termSettings.bgImage = "";
-				syncImgUI();
-				applyTermSettings();
-			});
-			bgFileInput.addEventListener("change", (e) => {
-				e.stopPropagation();
-				const file = bgFileInput.files[0];
-				if (!file) return;
-				const reader = new FileReader();
-				reader.onload = () => {
-					const b64 = String(reader.result).split(",")[1];
-					const ext = (file.name.split(".").pop() || "png").toLowerCase();
-					fetch("http://127.0.0.1:3081/api/background", {
-						method: "POST",
-						headers: { "Content-Type": "application/json" },
-						body: JSON.stringify({ data: b64, ext }),
-						mode: "cors",
-					})
-						.then((r) => r.json())
-						.then((j) => {
-							if (j.url) {
-								// 绝对 URL：相对路径会从 3080 加载导致 404（图片不显示）
-								termSettings.bgImage = "http://127.0.0.1:3081" + j.url;
-								syncImgUI();
-								applyTermSettings();
-							}
-						})
-						.catch(() => {});
-				};
-				reader.readAsDataURL(file);
-			});
-			imgAlphaInput.addEventListener("input", () => {
-				termSettings.bgImageAlpha = parseInt(imgAlphaInput.value, 10);
-				imgAlphaVal.textContent = String(termSettings.bgImageAlpha) + "%";
-				applyTermSettings();
-			});
-			termSettingsPanel.appendChild(bgRow);
-			termSettingsPanel.appendChild(alphaRow);
-			termSettingsPanel.appendChild(imgRow);
-			termSettingsPanel.appendChild(imgAlphaRow);
-			termSettingsPanel.appendChild(sizeRow);
-			termSettingsPanel.appendChild(fontRow);
-			document.body.appendChild(termSettingsPanel);
-			// 图片背景层（termHost 内绝对定位，xterm 文字在其上方不透明）
-			let bgImgLayer = null;
-			const updateBgImage = () => {
-				if (termSettings.bgImage) {
-					if (!bgImgLayer) {
-						bgImgLayer = document.createElement("div");
-						Object.assign(bgImgLayer.style, {
-							position: "absolute", inset: "0", zIndex: "0",
-							backgroundSize: "cover", backgroundPosition: "center",
-							backgroundRepeat: "no-repeat", pointerEvents: "none",
-						});
-						termHost.appendChild(bgImgLayer);
-					}
-					bgImgLayer.style.backgroundImage =
-						"url(" + termSettings.bgImage + "?t=" + Date.now() + ")";
-					bgImgLayer.style.opacity = String(termSettings.bgImageAlpha / 100);
-				} else if (bgImgLayer) {
-					bgImgLayer.remove();
-					bgImgLayer = null;
-				}
-			};
-			// 2026-09-05 更正：终端（xterm 内容）保持自己的字体设置（⚙ 面板 fontIdx 选择），不随界面字体
-			// 应用设置：termHost 背景 = 自定义色×透明度 + 图片层（可选，xterm 背景透明）
-			const applyTermSettings = (opts) => {
-				saveTermSettings(termSettings, opts);
-				termHost.style.background = hexToRgba(termSettings.bg, termSettings.alpha / 100);
-				updateBgImage();
-				if (!termState.term) return;
-				termState.term.options.fontSize = termSettings.fontSize;
-				termState.term.options.fontFamily = TERM_FONTS[termSettings.fontIdx].value;
-				termState.term.options.theme = termTheme();
-				if (termState.fit) termState.fit.fit();
-				sendResize(termState);
-			};
-			applyTermSettings({ skipServer: true });   // 初始背景：仅本地渲染，不覆盖服务端（fetch 恢复后再以服务端为权威写回）
-			// 启动时从服务端恢复设置/几何（跨重启持久；首次/异常用默认）
-			// 服务端为权威（WebView2 localStorage 受缓存目录影响不可靠）
-			fetch("http://127.0.0.1:3081/api/term-state", { mode: "cors" })
-				.then((r) => r.json())
-				.then((st) => {
-					if (!st || !st.settings) return;
-					const s = st.settings;
-					if (typeof s.bg === "string") termSettings.bg = s.bg;
-					if (typeof s.alpha === "number") termSettings.alpha = s.alpha;
-					if (typeof s.fontSize === "number") termSettings.fontSize = s.fontSize;
-					if (typeof s.fontIdx === "number") termSettings.fontIdx = s.fontIdx;
-					if (typeof s.bgImage === "string") termSettings.bgImage = s.bgImage;
-					if (typeof s.bgImageAlpha === "number") termSettings.bgImageAlpha = s.bgImageAlpha;
-					// 2026-09-05 界面字体/字号随服务端恢复（客户端重启可记住）
-					if (typeof s.uiFont === "string") termSettings.uiFont = s.uiFont;
-					if (st.geom && st.geom.w >= 320 && st.geom.h >= 200) {
-						const g = clampPanelGeom(st.geom);   // 2026-10-07 出界几何钳回视口
-						termPanel.root.style.width = g.w + "px";
-						termPanel.root.style.height = g.h + "px";
-						termPanel.root.style.right = "auto";
-						termPanel.root.style.left = g.x + "px";
-						termPanel.root.style.top = g.y + "px";
-						termPanel.root.style.transform = "";
-					}
-					syncImgUI();
-					// 服务端权威恢复后，应用界面字体/字号（覆盖 localStorage 初值）
-					uiFont = termSettings.uiFont || "";
-					if (uiFont) applyUiFont(uiFont);
-					// 页面缩放由浏览器/WebView 原生记忆（Ctrl+滚轮缩放重开已保留），此处不再用 pageZoom 覆盖 zoom
-					applyTermSettings();
-					notifyUiFontChange();   // 同步设置面板下拉框显示
-					_serverSettingsCache = { ...termSettings };   // 2026-09-05 供 loadTermSettings 优先读取（服务端权威）
-					// 同步终端设置面板 UI（滑条/字号数值/字体下拉）到服务端恢复值
-					try {
-						sizeInput.value = String(termSettings.fontSize);
-						sizeVal.textContent = String(termSettings.fontSize);
-						fontSel.value = String(termSettings.fontIdx);
-					} catch (e) {}
-				})
-				.catch(() => {});
-			alphaInput.addEventListener("input", () => {
-				termSettings.alpha = parseInt(alphaInput.value, 10);
-				alphaVal.textContent = String(termSettings.alpha) + "%";
-				applyTermSettings();
-			});
-			sizeInput.addEventListener("input", () => {
-				termSettings.fontSize = parseInt(sizeInput.value, 10);
-				sizeVal.textContent = String(termSettings.fontSize);
-				applyTermSettings();
-			});
-			fontSel.addEventListener("change", () => {
-				termSettings.fontIdx = parseInt(fontSel.value, 10);
-				applyTermSettings();
-			});
-			// 设置浮层位置跟随 ⚙ 按钮（按钮上方展开）
-			setInterval(() => {
-				if (termSettingsPanel.style.display === "none") return;
-				const br = settingsBtn.getBoundingClientRect();
-				termSettingsPanel.style.right = "auto";
-				termSettingsPanel.style.left = Math.max(8, br.right - termSettingsPanel.offsetWidth) + "px";
-				termSettingsPanel.style.top = Math.max(8, br.top - termSettingsPanel.offsetHeight) + "px";
-			}, 300);
-			// （终端开关事件已随按钮收进 HUD 底部，见下方 hud 构建段）
-			// 轮询：保存几何 + 面板尺寸变化时 fit 终端
-			setInterval(() => {
-				const el = document.getElementById(TERM_PANEL_ID);
-				if (el && el.style.display !== "none") {
-					savePanelGeom(el.offsetLeft, el.offsetTop, el.offsetWidth, el.offsetHeight);
-					if (termState.fit) {
-						termState.fit.fit();
-						sendResize(termState);
-					}
-				}
-			}, 800);
-
 			// ---------- Token 常驻 HUD（右上角，半透明，可拖动） ----------
 			const hud = buildHud();
 			document.body.appendChild(hud.root);
 
-			// ---------- HUD 底部：终端快捷按钮行（2026-09-05 用户指示：独立悬浮钮
-			//      与官方悬浮 UI 反复撞位 → 收进 HUD 下开一行，点击弹出/收起终端） ----------
-			const termBtnRow = document.createElement("div");
-			Object.assign(termBtnRow.style, {
-				display: "flex", gap: "6px", marginTop: "8px", justifyContent: "flex-end",
-			});
-			const btnOpenTerm = document.createElement("button");
-			btnOpenTerm.textContent = ">_ 终端";
-			btnOpenTerm.title = "打开/收起终端面板";
-			Object.assign(btnOpenTerm.style, {
-				border: "1px solid var(--dsw-alias-border-l2)",
-				background: "var(--dsw-alias-bg-layer-3, var(--dsw-alias-bg-layer-1))",
-				color: "var(--dsw-alias-label-primary)", fontSize: "12px", fontWeight: "700",   // 2026-09-05 加粗提亮
-				width: "100%", textAlign: "center",   // 2026-09-05 占满 HUD 内容宽并居中
-				padding: "5px 12px", borderRadius: "8px", cursor: "pointer",
-				fontFamily: "Consolas, monospace", lineHeight: "1.5",
-				transition: "background .12s",
-			});
-			btnOpenTerm.addEventListener("mousedown", (e) => e.stopPropagation()); // 防触发 HUD 拖动
-			btnOpenTerm.addEventListener("mouseenter", () => { btnOpenTerm.style.background = "var(--dsw-alias-interactive-bg-hover)"; });
-			btnOpenTerm.addEventListener("mouseleave", () => { btnOpenTerm.style.background = "var(--dsw-alias-bg-layer-3, var(--dsw-alias-bg-layer-1))"; });
-			btnOpenTerm.addEventListener("click", (e) => {
-				e.stopPropagation();
-				if (termPanel.root.style.display === "none") {
-					ensureTerminal(termState, termHost);
-					openPanel(TERM_PANEL_ID);
-				} else {
-					closePanel(TERM_PANEL_ID);
-				}
-			});
-			termBtnRow.appendChild(btnOpenTerm);
-			hud.root.appendChild(termBtnRow);
-
-			// ---------- 应用界面字体/字号（以服务端 term-state 为权威，客户端重启可记住；fetch 恢复后再覆盖一次） ----------
-			if (uiFont) applyUiFont(uiFont);
-
 			// ---------- 已归档会话面板（设置按钮上方） ----------
 			buildArchivedPanel(ctx);
+			// ---------- 2026-10-21 / 2026-10-22：隐藏侧栏里的「已归档会话」和微信 bot 会话 ----------
+			// 2026-10-21 主定：不按颜色判断，直接用归档数据匹配。
+			// 2026-10-22 改为按 data-row-key 里的会话 id 精确匹配：原来靠标题文本，
+			//   标题为空的行（微信 bot 生成的「未命名」归档会话）永远匹配不上，
+			//   于是在侧栏以「未分组」文件夹 + 灰色未命名行的形式冒出来。
+			//   dsh 侧栏行自带 data-row-key="session:<id>" / "workspace:<key>"，直接读 id 最准。
+			// 规则：① 归档会话隐藏；② 微信 bot 会话（id 前缀 session-wechat-）一律隐藏；
+			//   ③ 「未分组」分组的所有成员都该隐藏时，连分组一起隐藏。
+			const HIDDEN_ID_PREFIXES = ["session-wechat-"];
+			// 折叠的「未分组」分组看不到成员，允许自动展开探测一次（每页一次，之后靠 localStorage 记录）
+			let ungroupedProbeDone = false;
 
-			// ---------- 点击外部收起面板（设置浮层算面板内部，不收起） ----------
-			// 点击外部关闭：2026-09-05 分层——浮层内不处理；终端面板内（非浮层）只收浮层；
-			// 完全外部才关浮层 + 关终端面板（⚙ 按钮已 stopPropagation 不触发此逻辑）
-			document.addEventListener("click", (e) => {
-				const t = e.target;
-				if (!t || !t.closest) return;
-				if (t.closest("#dsh-term-settings-panel")) return;   // 浮层内
-				if (t.closest("#" + TERM_PANEL_ID)) {               // 终端面板内：只收起设置浮层
-					if (termSettingsPanel.style.display !== "none") termSettingsPanel.style.display = "none";
-					return;
-				}
-				closePanel(TERM_PANEL_ID);
-				termSettingsPanel.style.display = "none";
-			});
+			function hideHiddenRows(ctx) {
+				try {
+					const sessions = ctx.sessions || (ctx.get ? ctx.get("sessions") : undefined);
+					const workspaces = ctx.workspaces || (ctx.get ? ctx.get("workspaces") : undefined);
+					if (!sessions || !workspaces) return;
+					let wsSnap, sSnap;
+					try { wsSnap = workspaces.list.getSnapshot(); } catch (e) { return; }
+					try { sSnap = sessions.list.getSnapshot(); } catch (e) { return; }
+					const archived = new Set(Array.isArray(wsSnap && wsSnap.archivedSessionIds) ? wsSnap.archivedSessionIds : []);
+					const shouldHide = (id) => archived.has(id) || HIDDEN_ID_PREFIXES.some((p) => String(id).startsWith(p));
 
-			// ---------- hash 通信（客户端菜单触发悬浮终端） ----------
-			const handleHash = () => {
-				if (location.hash === HASH_TERM) {
-					ensureTerminal(termState, termHost);
-					openPanel(TERM_PANEL_ID);
-					try { history.replaceState(null, "", location.pathname + location.search); } catch (e) {}
-				}
+					// ① 会话行：按 id 精确隐藏
+					const rows = Array.from(document.querySelectorAll("[data-row-key]"));
+					for (const row of rows) {
+						const key = row.getAttribute("data-row-key") || "";
+						if (!key.startsWith("session:")) continue;
+						const next = shouldHide(key.slice(8)) ? "none" : "";
+						if (row.style.display !== next) row.style.display = next;
+					}
+
+					//    判据 A（数据）：不属于任何工作区 sessionIds 的会话，全都该隐藏；
+					//    判据 B（DOM）：展开时扫不到任何可见的会话行。主看到的就是可见行，这条最准。
+					//    2026-10-22 主反馈：数据判据没生效，点开「未分组」后 DOM 判据才把它藏掉。
+					//    折叠时看不到成员，所以把「上次展开时确认为空」记进 localStorage，折叠时也直接隐藏，
+					//    省得每次刷新都要手点一下展开。
+					const items = Array.isArray(wsSnap && wsSnap.items) ? wsSnap.items : [];
+					const accounted = new Set();
+					for (const w of items) {
+						for (const id of (Array.isArray(w.sessionIds) ? w.sessionIds : [])) accounted.add(id);
+					}
+					const ids = Array.isArray(sSnap && sSnap.ids) ? sSnap.ids : Object.keys((sSnap && sSnap.byId) || {});
+					const stray = ids.filter((id) => !accounted.has(id));
+					const ungroupedAllHidden = stray.length > 0 && stray.every(shouldHide);
+					const EMPTY_GROUPS_KEY = "dsh-term-panels.empty-groups";
+					let emptyGroups;
+					try { emptyGroups = new Set(JSON.parse(localStorage.getItem(EMPTY_GROUPS_KEY) || "[]")); } catch (e) { emptyGroups = new Set(); }
+					let emptyDirty = false;
+					for (let i = 0; i < rows.length; i++) {
+						const row = rows[i];
+						if ((row.getAttribute("data-row-key") || "") !== "workspace:") continue;
+						let visible = 0;
+						for (let j = i + 1; j < rows.length; j++) {
+							const k = rows[j].getAttribute("data-row-key") || "";
+							if (k.startsWith("workspace:")) break;
+							if (k.startsWith("session:") && rows[j].style.display !== "none") visible++;
+						}
+						const expanded = row.getAttribute("aria-expanded") === "true";
+						let hide;
+						if (expanded) {
+							hide = ungroupedAllHidden || visible === 0;
+							const known = emptyGroups.has("ungrouped");
+							if (hide !== known) {
+								if (hide) emptyGroups.add("ungrouped"); else emptyGroups.delete("ungrouped");
+								emptyDirty = true;
+							}
+						} else if (!ungroupedAllHidden && !emptyGroups.has("ungrouped") && !ungroupedProbeDone) {
+							// 没有记录又折叠着：自动展开一次确认是不是空的（每页只会点一次）
+							ungroupedProbeDone = true;
+							try { row.click(); } catch (e) {}
+							hide = false;
+						} else {
+							hide = ungroupedAllHidden || emptyGroups.has("ungrouped");
+						}
+						const next = hide ? "none" : "";
+						if (row.style.display !== next) row.style.display = next;
+					}
+					if (emptyDirty) { try { localStorage.setItem(EMPTY_GROUPS_KEY, JSON.stringify([...emptyGroups])); } catch (e) {} }
+				} catch (e) { /* 静默 */ }
+			}
+			hideHiddenRows(ctx);
+			// 2026-10-21 主定：不用轮询，改事件驱动。
+			// 1) 数据事件：归档集合 / 会话列表变化时立即重算（与归档面板同一订阅管道）
+			try { if (workspaces.list && workspaces.list.subscribe) workspaces.list.subscribe(() => hideHiddenRows(ctx)); } catch (e) {}
+			try { if (sessions.list && sessions.list.subscribe) sessions.list.subscribe(() => hideHiddenRows(ctx)); } catch (e) {}
+			// 2) DOM 事件：React 重渲染替换节点后重算。只监听 childList（不监听 attributes，
+			//    否则我们改 style.display 会反过来触发自己）；requestAnimationFrame 合并同一帧的多次变更。
+			let hideScheduled = false;
+			const scheduleHide = () => {
+				if (hideScheduled) return;
+				hideScheduled = true;
+				requestAnimationFrame(() => { hideScheduled = false; hideHiddenRows(ctx); });
 			};
-			window.addEventListener("hashchange", handleHash);
-			handleHash();
+			try {
+				const hideObserver = new MutationObserver(scheduleHide);
+				hideObserver.observe(document.body, { childList: true, subtree: true });
+			} catch (e) {}
 
 			// ---------- HUD 数据：词元（平台用量接口，回落会话聚合）+ 余额 ----------
 			// 2026-08-17 定稿：六项=输入(命中)/输入(未命中)/命中率/输出/今日消耗/余额。
@@ -739,308 +291,6 @@ window.__ModuleLoader__.load({
 			buildMessageOutline(ctx);
 			// sessions 服务可能晚于本插件注册（cordis 启动顺序），延迟重试一次
 			setTimeout(() => buildMessageOutline(ctx), 1500);
-		}
-
-		// ---------- 工具：悬浮按钮 ----------
-		// 判断 dsh web 当前主题明暗（供终端页面选玻璃色）
-		// 用探测元素 backgroundColor：CSS 自定义属性的 getPropertyValue 返回未展开的
-		// var() 字符串，无法直接解析；普通属性 backgroundColor 会解析 var 链得最终色
-		function parentTheme() {
-			try {
-				const probe = document.createElement("div");
-				probe.style.background = "var(--dsw-alias-bg-layer-1)";
-				probe.style.display = "none";
-				document.body.appendChild(probe);
-				const v = getComputedStyle(probe).backgroundColor;
-				probe.remove();
-				const rgb = v.match(/(\d+)[,\s]+(\d+)[,\s]+(\d+)/);
-				if (rgb) {
-					const lum = +rgb[1] * 0.299 + +rgb[2] * 0.587 + +rgb[3] * 0.114;
-					return lum > 128 ? "light" : "dark";
-				}
-			} catch (e) {}
-			return "light";
-		}
-
-		// ---------- 工具：面板容器（标题栏/关闭/拖拽/resize） ----------
-		function panel(id, title) {
-			const wrap = document.createElement("div");
-			wrap.id = id;
-			Object.assign(wrap.style, {
-				position: "fixed",
-				zIndex: "99995",
-				display: "none",
-				flexDirection: "column",
-				width: "640px", height: "420px",
-				minWidth: "320px", minHeight: "200px",
-				right: "72px", top: "50%", transform: "translateY(-50%)",
-				// 容器半透明毛玻璃（30% 主题色 + blur，与 Token HUD 同款；2026-08-19 要求）
-				background: "color-mix(in srgb, var(--dsw-alias-bg-layer-2) 30%, transparent)",
-				backdropFilter: "blur(4px)",
-				border: "1px solid var(--dsw-alias-border-l2)",
-				borderRadius: "10px",
-				boxShadow: "0 10px 32px rgba(0,0,0,.35)",
-				overflow: "hidden",
-				color: "var(--dsw-alias-label-primary)",
-				fontFamily: 'system-ui, "Segoe UI", sans-serif',
-				fontSize: "12px",
-				resize: "both",              // 可拖拽调大小（右下角手柄）
-			});
-			const titleBar = document.createElement("div");
-			Object.assign(titleBar.style, {
-				display: "flex", alignItems: "center", gap: "8px",
-				padding: "8px 12px",
-				// 标题栏加深（65%）与内容区区分（定稿 2026-08-16）
-				background: "color-mix(in srgb, var(--dsw-alias-bg-layer-2) 65%, transparent)",
-				borderBottom: "1px solid var(--dsw-alias-border-l2)",
-				cursor: "move", userSelect: "none", flex: "none",
-			});
-			const titleText = document.createElement("span");
-			titleText.style.fontWeight = "600";
-			titleText.textContent = title;
-			const closeBtn = document.createElement("button");
-			Object.assign(closeBtn.style, {
-				marginLeft: "auto", cursor: "pointer", border: "none",
-				background: "transparent",
-				color: "var(--dsw-alias-label-tertiary)",
-				fontSize: "14px", lineHeight: "1", padding: "4px 6px", borderRadius: "5px",
-			});
-			closeBtn.textContent = "✕";
-			closeBtn.title = "关闭";
-			closeBtn.addEventListener("click", (e) => {
-				e.stopPropagation();
-				closePanel(wrap.id);
-			});
-			titleBar.appendChild(titleText);
-			titleBar.appendChild(closeBtn);
-			const body = document.createElement("div");
-			Object.assign(body.style, {
-				flex: "1", minHeight: "0", display: "flex", flexDirection: "column", overflow: "hidden",
-			});
-			wrap.appendChild(titleBar);
-			wrap.appendChild(body);
-			// 拖拽移动
-			let dragging = false, offX = 0, offY = 0;
-			titleBar.addEventListener("mousedown", (e) => {
-				if (e.target === closeBtn) return;
-				dragging = true;
-				offX = e.clientX - wrap.offsetLeft;
-				offY = e.clientY - wrap.offsetTop;
-				wrap.style.transform = "";
-				wrap.style.top = wrap.offsetTop + "px";
-				wrap.style.left = wrap.offsetLeft + "px";
-				wrap.style.right = "auto";
-				e.preventDefault();
-			});
-			document.addEventListener("mousemove", (e) => {
-				if (!dragging) return;
-				wrap.style.left = (e.clientX - offX) + "px";
-				wrap.style.top = (e.clientY - offY) + "px";
-			});
-			document.addEventListener("mouseup", () => { dragging = false; });
-			return { root: wrap, body, titleBar };
-		}
-
-		function togglePanel(id) {
-			const el = document.getElementById(id);
-			if (!el) return;
-			// 面板开关不驱动宠物颜色（颜色跟随客户端主窗口状态，客户端本地判断）
-			el.style.display = el.style.display === "none" ? "flex" : "none";
-		}
-		function openPanel(id) {
-			const el = document.getElementById(id);
-			if (el) el.style.display = "flex";
-		}
-		function closePanel(id) {
-			const el = document.getElementById(id);
-			if (el) el.style.display = "none";
-		}
-
-		// ---------- 终端设置存取（字号/字体，localStorage） ----------
-		function loadTermSettings() {
-			// 服务端权威恢复缓存优先（fetch 恢复后设置；WebView2 localStorage 重启不可靠）
-			if (_serverSettingsCache) return { ..._serverSettingsCache };
-			// 默认设置（2026-08-16 定稿：深色 #0d1117、透明度 60%、字号 16、Consolas）
-			// 2026-09-05 界面字体/字号并入本对象（与服务端持久化同通道，WebView2 localStorage 不可靠）
-			// 页面缩放由浏览器/WebView 原生记忆，不在本对象持久化（已删 pageZoom）
-			let s = { bg: "#0d1117", alpha: 60, fontSize: 16, fontIdx: 0, bgImage: "", bgImageAlpha: 100, uiFont: "" };
-			try {
-				const raw = JSON.parse(localStorage.getItem(TERM_SETTINGS_KEY) || "null");
-				if (raw) {
-					if (typeof raw.bg === "string") s.bg = raw.bg;
-					if (typeof raw.alpha === "number") s.alpha = raw.alpha;
-					if (typeof raw.fontSize === "number") s.fontSize = raw.fontSize;
-					if (typeof raw.fontIdx === "number") s.fontIdx = raw.fontIdx;
-					if (typeof raw.bgImage === "string") s.bgImage = raw.bgImage;
-					if (typeof raw.bgImageAlpha === "number") s.bgImageAlpha = raw.bgImageAlpha;
-					if (typeof raw.uiFont === "string") s.uiFont = raw.uiFont;
-				}
-			} catch (e) {}
-			return s;
-		}
-		function saveTermSettings(s, opts) {
-			try { localStorage.setItem(TERM_SETTINGS_KEY, JSON.stringify(s)); } catch (e) {}
-			// 服务端持久化（跨重启保留；WebView2 localStorage 受缓存目录影响不可靠）
-			if (opts && opts.skipServer) return;   // 启动初始渲染不覆盖服务端真值，待 fetch 恢复后以服务端为权威写回
-			try {
-				const el = document.getElementById(TERM_PANEL_ID);
-				const geom = el ? { x: el.offsetLeft, y: el.offsetTop, w: el.offsetWidth, h: el.offsetHeight } : null;
-				fetch("http://127.0.0.1:3081/api/term-state", {
-					method: "POST",
-					headers: { "Content-Type": "application/json" },
-					body: JSON.stringify({ settings: s, geom }),
-					mode: "cors",
-				}).catch(() => {});
-			} catch (e) {}
-		}
-		function hexToRgba(hex, alpha) {
-			const r = parseInt(hex.slice(1, 3), 16), g = parseInt(hex.slice(3, 5), 16), b = parseInt(hex.slice(5, 7), 16);
-			return "rgba(" + r + "," + g + "," + b + "," + alpha + ")";
-		}
-
-		// ---------- 内嵌终端（xterm DOM 渲染器直连 3081 WS，透明/毛玻璃在父页面生效） ----------
-		function injectTermStyle() {
-			if (document.getElementById("dsh-term-style")) return;
-			const st = document.createElement("style");
-			st.id = "dsh-term-style";
-			st.textContent =
-				"#dsh-term-host .xterm, #dsh-term-host .xterm-screen, " +
-				"#dsh-term-host .xterm-viewport, #dsh-term-host .xterm-scrollable-element, " +
-				"#dsh-term-host .xterm-rows { background: transparent !important; }" +
-				"#dsh-term-host .xterm { height: 100%; position: relative; z-index: 1; }" +
-				"#dsh-term-host .xterm .xterm-viewport { overflow-y: auto; }" +
-				"#dsh-term-host .xterm ::-webkit-scrollbar { display: none !important; width: 0 !important; }";
-			document.head.appendChild(st);
-		}
-		function loadScripts(urls) {
-			return Promise.all(urls.map((u) => new Promise((resolve, reject) => {
-				const s = document.createElement("script");
-				s.src = u;
-				s.onload = resolve;
-				s.onerror = () => reject(new Error("load failed: " + u));
-				document.head.appendChild(s);
-			})));
-		}
-		// 终端文字色跟随自定义背景色亮度（暗底浅字 / 亮底深字）
-		function termTheme() {
-			const bg = loadTermSettings().bg;
-			const r = parseInt(bg.slice(1, 3), 16), g = parseInt(bg.slice(3, 5), 16), b = parseInt(bg.slice(5, 7), 16);
-			const light = (r * 0.299 + g * 0.587 + b * 0.114) > 128;
-			return light
-				? { foreground: "#1f2328", cursor: "#1f2328", cursorAccent: "#ffffff" }
-				: { foreground: "#e6edf3", cursor: "#ffffff", cursorAccent: "#1f2328" };
-		}
-		function ensureTerminal(state, host) {
-			if (state.term || state.initStarted) return;
-			state.initStarted = true;
-			// xterm.css（布局必需）+ xterm.js + fit
-			if (!document.getElementById("dsh-xterm-css")) {
-				const link = document.createElement("link");
-				link.id = "dsh-xterm-css";
-				link.rel = "stylesheet";
-				link.href = "http://127.0.0.1:3081/vendor/xterm/css/xterm.css";
-				document.head.appendChild(link);
-			}
-			loadScripts([XTERM_JS, XTERM_FIT_JS])
-				.then(() => initTerminal(state, host))
-				.catch(() => { state.initStarted = false; });
-		}
-		function initTerminal(state, host) {
-			if (!window.Terminal || !window.FitAddon) return;
-			const th = termTheme();
-			const ts = loadTermSettings();   // 用 loadTermSettings（申请求/服务端恢复优先，见其实现）
-			const term = new window.Terminal({
-				cursorBlink: true,
-				fontSize: ts.fontSize,
-				fontFamily: TERM_FONTS_JS[ts.fontIdx].value,
-				theme: th,
-				scrollback: 5000,
-				overviewRuler: { width: 0 },
-				rendererType: "dom",     // DOM 渲染器：背景 CSS 可清 → 透明
-			});
-			const fit = new window.FitAddon.FitAddon();
-			term.loadAddon(fit);
-			term.open(host);
-			fit.fit();
-			const ws = new WebSocket(TERM_WS_URL);
-			ws.onopen = () => {
-				sendResize(state);
-				term.writeln("\x1b[90m[DSH Terminal] 已连接\x1b[0m");
-				term.focus();
-			};
-			ws.onmessage = (ev) => term.write(ev.data);
-			ws.onclose = () => term.write("\x1b[31m[DSH Terminal] 连接断开，点击重开面板重连\x1b[0m\r\n");
-			ws.onerror = () => ws.close();
-			term.onData((data) => {
-				if (ws.readyState === WebSocket.OPEN) ws.send(data);
-			});
-			state.term = term;
-			state.fit = fit;
-			state.ws = ws;
-			window.__dshTermState = state;   // 供粘贴事件取终端句柄
-		}
-		function sendResize(state) {
-			const t = state.term, ws = state.ws;
-			if (!t || !ws || ws.readyState !== WebSocket.OPEN) return;
-			ws.send("\x00resize:" + t.cols + ":" + t.rows);
-		}
-		// 粘贴（Ctrl+Shift+V / 右键粘贴），bracketed paste 包装
-		document.addEventListener("paste", (ev) => {
-			const host = document.getElementById(TERM_HOST_ID);
-			if (!host || host.style.display === "none" || !document.getElementById(TERM_PANEL_ID) ||
-				document.getElementById(TERM_PANEL_ID).style.display === "none") return;
-			const text = ev.clipboardData.getData("text");
-			if (!text) return;
-			// 终端实例与 ws 从模块状态拿不到——通过 window 临时句柄传递
-			const g = window.__dshTermState;
-			if (g && g.ws && g.ws.readyState === WebSocket.OPEN && g.term) {
-				if (g.term.bracketedPasteMode) {
-					g.ws.send("\x1b[200~" + text.replace(/\r?\n/g, "\r") + "\x1b[201~");
-				} else {
-					g.ws.send(text.replace(/\r?\n/g, "\r"));
-				}
-			}
-			ev.preventDefault();
-		});
-
-		// ---------- 终端面板几何记忆（尺寸 + 位置，localStorage） ----------
-		// 2026-10-07 修复：原先只校验宽高，面板被拖出视口（例如 y 为负）后位置照样持久化，
-		// 重开时停在标题栏（拖拽手柄）抓不到的地方，只能手改 term-state.json 救回来。
-		// 现在统一钳制到视口内，保证手柄一直可见。
-		function clampPanelGeom(g) {
-			if (!g || typeof g.x !== "number" || typeof g.y !== "number") return g;
-			const vw = window.innerWidth || 1920;
-			const vh = window.innerHeight || 1080;
-			const w = Math.min(Math.max(g.w, 320), Math.max(320, vw - 20));
-			const h = Math.min(Math.max(g.h, 200), Math.max(200, vh - 20));
-			const x = Math.min(Math.max(g.x, 0), Math.max(0, vw - w));
-			const y = Math.min(Math.max(g.y, 0), Math.max(0, vh - h));
-			return { x, y, w, h };
-		}
-		function loadPanelGeom() {
-			try {
-				const s = JSON.parse(localStorage.getItem(PANEL_SIZE_KEY) || "null");
-				if (s && s.w >= 320 && s.h >= 200 && typeof s.x === "number") return clampPanelGeom(s);
-			} catch (e) {}
-			return null;
-		}
-		function savePanelGeom(x, y, w, h) {
-			if (w < 320 || h < 200) return;
-			try {
-				localStorage.setItem(PANEL_SIZE_KEY, JSON.stringify({ x, y, w, h }));
-			} catch (e) {}
-			// 服务端持久化（跨重启保留；几何变化时保存设置+几何）
-			try {
-				const raw = localStorage.getItem(TERM_SETTINGS_KEY);
-				let settings = null;
-				if (raw) { try { settings = JSON.parse(raw); } catch (e) {} }
-				fetch("http://127.0.0.1:3081/api/term-state", {
-					method: "POST",
-					headers: { "Content-Type": "application/json" },
-					body: JSON.stringify({ settings, geom: { x, y, w, h } }),
-					mode: "cors",
-				}).catch(() => {});
-			} catch (e) {}
 		}
 
 		// 大纲锁定计数：菜单/设置面板打开时禁止消息大纲 hover 展开，并整体隐藏横杠（2026-08-27 用户需求）
@@ -1066,18 +316,23 @@ window.__ModuleLoader__.load({
 			Object.assign(root.style, {
 				borderTop: "1px solid var(--dsw-alias-border-l2)",
 				borderBottom: "1px solid var(--dsw-alias-border-l2)",   // 下方也加分隔线，与"设置"区分（2026-08-27 用户需求）
-				background: "color-mix(in srgb, var(--dsw-alias-bg-layer-1) 55%, transparent)",
+				// 2026-10-17 用户需求：90% 不透明 + 10% 灰色，让归档区块和侧边栏有区分。
+				background: "color-mix(in srgb, color-mix(in srgb, var(--dsw-alias-bg-layer-1) 90%, transparent) 90%, #808080 10%)",
 				color: "var(--dsw-alias-label-primary)",
 				fontFamily: "var(--dsw-font-family)",   // 跟随全局字体设置（2026-08-27 用户需求）
 				fontSize: "14px", userSelect: "none",   // 对齐"设置"条目字号（2026-08-27 用户需求）
 			});
 			// 标题行（点击折叠/展开）
 			const head = document.createElement("div");
+			// 2026-10-17 用户需求：给标题行加 20% 灰的“背景”（不是文字色），
+			// 里面的会话名称/文字颜色都保持不变。
+			const titleBg = "color-mix(in srgb, var(--dsw-alias-bg-layer-1) 80%, #808080 20%)";
 			Object.assign(head.style, {
 				display: "flex", alignItems: "center", gap: "6px",
 				padding: "7px 10px", cursor: "pointer", borderRadius: "8px",
-				color: "var(--dsw-alias-label-secondary)",
-				fontSize: "14px", fontWeight: "600",
+				color: "var(--dsw-alias-label-primary)",
+				background: titleBg,
+				fontSize: "15px", fontWeight: "700",
 			});
 			// 标题行 hover：高亮背景 + 阴影（2026-09-01 用户需求：已归档会话这一行滑过也要有阴影）
 			head.addEventListener("mouseenter", () => {
@@ -1085,7 +340,7 @@ window.__ModuleLoader__.load({
 				head.style.boxShadow = "0 1px 3px rgba(0,0,0,.12)";
 			});
 			head.addEventListener("mouseleave", () => {
-				head.style.background = "transparent";
+				head.style.background = titleBg;   // 恢复标题底色，而不是透明
 				head.style.boxShadow = "none";
 			});
 			const chevron = document.createElement("span");
@@ -1105,7 +360,7 @@ window.__ModuleLoader__.load({
 			head.appendChild(countEl);
 			const listEl = document.createElement("div");
 			Object.assign(listEl.style, {
-				maxHeight: "220px", overflowY: "auto",
+				// 2026-10-21 主需求：不限高，条数多了整体面板撑开；放不下再由外层滚动
 				borderTop: "1px solid var(--dsw-alias-border-l2)",
 				display: "none",
 			});
@@ -1117,8 +372,9 @@ window.__ModuleLoader__.load({
 				chevron.textContent = expanded ? "▾" : "▸";
 				listEl.style.display = expanded ? "block" : "none";
 			});
-			root.appendChild(head);
+			// 2026-10-21 主需求：列表在上、标题行在下（像向上弹出的菜单）
 			root.appendChild(listEl);
+			root.appendChild(head);
 
 			function relTime(ts) {
 				if (!ts) return "";
@@ -1205,6 +461,13 @@ window.__ModuleLoader__.load({
 					item.addEventListener("click", () => {
 						showRestoreDialog(row);
 					});
+					// 2026-10-17 用户需求：会话标题前加一个小圆点
+					const dot = document.createElement("span");
+					Object.assign(dot.style, {
+						flex: "none", width: "6px", height: "6px", borderRadius: "50%",
+						background: "var(--dsw-alias-border-l3, var(--dsw-alias-label-tertiary))",
+					});
+					item.appendChild(dot);
 					item.appendChild(title);
 					item.appendChild(time);
 					item.appendChild(moreBtn);
@@ -1232,7 +495,10 @@ window.__ModuleLoader__.load({
 					position: "fixed", zIndex: "1100", minWidth: "164px", padding: "2px",
 					border: "1px solid var(--dsw-alias-border-inverted)",
 					borderRadius: "7px",
-					background: "var(--dsw-specific-menu, var(--dsw-alias-bg-layer-3))",
+					// 2026-10-21 主需求：容器底色与「已归档会话」面板统一（90% 面板色 + 10% 灰），
+					// 并加 backdrop 模糊——半透明浮层盖住下层内容时不发虚。
+					background: "color-mix(in srgb, color-mix(in srgb, var(--dsw-alias-bg-layer-1) 90%, transparent) 90%, #808080 10%)",
+					backdropFilter: "blur(6px)",
 					boxShadow: "var(--dsw-shadow-lv3, 0 8px 24px rgba(0,0,0,.35))",
 					fontFamily: 'system-ui, "Segoe UI", sans-serif',
 					fontSize: "14px", lineHeight: "22px",   // 对齐面板/设置字号（2026-08-27 用户需求）
@@ -1243,8 +509,10 @@ window.__ModuleLoader__.load({
 					it.textContent = text;
 					Object.assign(it.style, {
 						display: "flex", alignItems: "center", gap: "6px",
-						minHeight: "34px", padding: "5px 8px", borderRadius: "5px",
+						// 2026-10-21 主需求：行高/内边距/圆角与「已归档会话」列表项一致（32px / 0 8px / 8px）
+						height: "32px", padding: "0 8px", borderRadius: "8px",
 						cursor: "pointer",
+						background: "transparent",
 						color: danger ? "var(--dsw-alias-state-danger, #e5484d)" : "var(--dsw-alias-label-primary)",
 					});
 					it.addEventListener("mouseenter", () => {
@@ -1270,13 +538,18 @@ window.__ModuleLoader__.load({
 				rowMenuEl.appendChild(restore);
 				rowMenuEl.appendChild(del);
 				document.body.appendChild(rowMenuEl);
-				// 定位：按钮右上方弹出（左缘对齐按钮右缘、向上展开），空间不足才向下；
-				// 用真实宽高计算，避免菜单高度写死导致底部超屏（2026-09-01 用户需求修复）
-				const r = btn.getBoundingClientRect();
+				// 2026-10-21 主需求：放到按钮右侧，菜单顶边与**会话行**顶边对齐。
+				// 注意：垂直要对齐的是整行而不是按钮——按钮在行内居中，比行矮，用按钮的 top 会偏低。
+				const btnRect = btn.getBoundingClientRect();
+				const rowEl = btn.closest('[class*="sessionRow"]') || btn;
+				const rowRect = rowEl.getBoundingClientRect();
 				const rect = rowMenuEl.getBoundingClientRect();
 				const mw = rect.width, mh = rect.height;
-				let left = r.right + 4, top = r.top - mh - 4;
-				if (top < 8) top = r.bottom + 4;
+				let left = btnRect.right + 4;
+				// 2026-10-21 主调：再上移 2px（容器 padding2+border1 之外，视觉仍偏低）
+				let top = rowRect.top - 5;
+				if (top < 8) top = 8;
+				if (top + mh > window.innerHeight - 8) top = window.innerHeight - mh - 8;
 				if (left + mw > window.innerWidth - 8) left = window.innerWidth - mw - 8;
 				if (left < 8) left = 8;
 				rowMenuEl.style.left = left + "px";
@@ -1468,11 +741,12 @@ window.__ModuleLoader__.load({
 			// 取最靠下的那个（即侧边栏底部的设置条目）。
 			function findSettingsBtn() {
 				const norm = (s) => (s || "").trim();
-				// 允许「⚙ 设置」这类带图标前缀的短文案
+				// 2026-10-20：0.2.1 侧栏文案可能变长（如"设置与偏好"/"Settings and preferences"），
+				// 原先 10 字符上限会把它们全部过滤掉 → 归档面板静默不挂载。放宽到 24 并补充匹配。
 				const isSettings = (s) => {
 					const t = norm(s);
-					if (!t || t.length > 10) return false;
-					return /^(设置|settings?|偏好设置|preferences?)$/i.test(t) || /设置|settings?/i.test(t);
+					if (!t || t.length > 24) return false;
+					return /设置|settings?|偏好|preferences?/i.test(t);
 				};
 				const cands = document.querySelectorAll('button, [role="button"], a, li, div, span');
 				let best = null, bestY = -1;
@@ -1488,52 +762,126 @@ window.__ModuleLoader__.load({
 				}
 				return best;
 			}
+			// 2026-10-20：0.2.1 侧栏改版后「设置」锚点飘到了中间（主截图确认）
+			// 改为固定挂到**侧栏底部**（主指定位置），用「新会话」按钮反推侧栏左边界与宽度。
+			//
+			// 2026-11-29 修复（主反馈：打开会话后归档面板跑到主聊天区、压住输入框；新会话页正常）：
+			// 旧逻辑按「textContent 包含『新会话』+ 面积最大」找容器。会话页顶部标题栏
+			// （如「讨论 rime-llm 新会话 · 标准模式」）同样含「新会话」，且容器宽度 = 整个主区，
+			// 面积稳压侧栏按钮 → 面板被按主区标题宽度摆放（实测 left=296 / width=1002）。
+			// 现在改为：① 优先直接定位侧栏列容器；② 「新会话」按钮只接受**文本完全相等**
+			// 且整块落在侧栏列内；③ 二者都找不到才放弃（宁可不显示，也不跑到主区去）。
+			function findSidebarCol() {
+				let best = null;
+				for (const el of document.querySelectorAll('[class*="sidebarCol"], aside, [class*="sidebar"]')) {
+					const r = el.getBoundingClientRect();
+					if (r.width < 120 || r.height < 200) continue;
+					if (r.left > window.innerWidth * 0.35) continue;    // 必须在左半屏
+					if (r.width > window.innerWidth * 0.5) continue;    // 排除包住整页的外层
+					if (!best || r.width * r.height > best.width * best.height) best = r;
+				}
+				return best;
+			}
+			function findNewSessionBtn(colRect) {
+				const rightLimit = colRect ? colRect.right + 2 : window.innerWidth * 0.35;
+				let best = null;
+				for (const el of document.querySelectorAll('button, [role="button"], a')) {
+					const aria = (el.getAttribute("aria-label") || "").trim();
+					const t = (el.textContent || "").trim();
+					// 严格等值：会话标题「…新会话…」不会命中
+					const exact =
+						/^(新会话|新建会话|New session)$/i.test(t) ||
+						/^(新会话|新建会话|New session)$/i.test(aria);
+					if (!exact) continue;
+					const r = el.getBoundingClientRect();
+					if (r.width < 80 || r.height < 20) continue;
+					if (r.right > rightLimit) continue;                 // 必须整块落在侧栏内
+					if (!best || r.width * r.height > best.width * best.height) best = r;
+				}
+				return best;
+			}
+			function findSidebarBox() {
+				const col = findSidebarCol();
+				const btn = findNewSessionBtn(col);
+				if (btn) return { left: btn.left, width: btn.width };
+				if (col) return { left: col.left + 12, width: Math.max(120, col.width - 24) };
+				return null;
+			}
+			// 2026-10-20：主指定用左下角账号头像定位——头像就是原「设置」条目所在位置，
+			// 归档面板贴在它上方即可恢复旧观感。
+			// 2026-11-29：头像必须落在侧栏内，避免误取主区头像导致面板位置跳变。
+			function findAvatarBox(ref) {
+				let best = null;
+				for (const el of document.querySelectorAll('img, [class*="avatar"], [class*="userBtn"], [class*="profile"], [class*="account"]')) {
+					const r = el.getBoundingClientRect();
+					if (r.width < 16 || r.height < 16 || r.width > 96) continue;
+					if (r.left > window.innerWidth * 0.35) continue;   // 必须在左半屏
+					if (ref && (r.left < ref.left - 8 || r.left > ref.left + ref.width)) continue; // 必须在侧栏内
+					if (r.top < window.innerHeight * 0.55) continue;   // 必须在底部区域
+					if (!best || r.top > (best.top || 0)) best = r;
+				}
+				return best;
+			}
 			function mount() {
 				if (root.isConnected) return true;
-				// 2026-09-28：dsh 0.1.7 侧边栏改版后，容器层级在不同版本/布局下差异很大，
-				// 「猜 DOM 层级」连续三次都插错位置（落到整页底部、横跨全宽，主截图确认）。
-				// 改为**坐标定位**：直接测量「设置」按钮的屏幕位置，把面板以 position:fixed
-				// 浮到它正上方——不依赖任何祖先容器，视觉位置必然正确。
-				// ⚠️ 铁律：本函数**绝不 remove 已插入节点**（会与下面的 MutationObserver
-				// 形成「移除→观察→重挂→移除」死循环，把前端卡在「加载插件」页）。
-				const btn = findSettingsBtn();
-				if (!btn) return false;
+				// ⚠️ 铁律：本函数**绝不 remove 已插入节点**（会与 MutationObserver 形成死循环）
 				if (root.parentElement !== document.body) document.body.appendChild(root);
 				root.style.position = "fixed";
 				root.style.zIndex = "900";
+				// 2026-11-29：侧栏折叠/拖拽宽度只改样式、不触发 childList，用 ResizeObserver
+				// 事件驱动地重算位置（不轮询），并覆盖 CSS 过渡的情况。
+				let placeScheduled = false;
+				const schedulePlace = () => {
+					if (placeScheduled) return;
+					placeScheduled = true;
+					requestAnimationFrame(() => { placeScheduled = false; place(); });
+				};
+				let placeRo = null, placeRoEl = null;
+				const watchSidebarResize = (el) => {
+					if (!el || (placeRoEl === el && placeRo)) return;
+					try { if (placeRo) placeRo.disconnect(); } catch (e) {}
+					placeRo = null;
+					placeRoEl = el;
+					try {
+						placeRo = new ResizeObserver(() => schedulePlace());
+						placeRo.observe(el);
+					} catch (e) { placeRo = null; }
+				};
 				const place = () => {
-					const r = btn.getBoundingClientRect();
-					// 设置条目不可见（侧边栏折叠成 rail / 未渲染）时隐藏面板
-					if (!r || r.width < 4 || r.height < 4 || r.top < 0) { root.style.display = "none"; return; }
-					root.style.display = "";
-					// 宽度与左边界参考：优先「设置」同一行的容器（settingsArea → footArea → 父级），
-					// 这样面板宽度与设置条目一致；都拿不到才退回设置条目自身（那样只剩文字宽度）。
-					const halfW = (window.innerWidth || 1200) * 0.45;
-					let box = null;
-					const refCands = [
-						document.querySelector('[class*="settingsArea"]'),
-						document.querySelector('[class*="footArea"]'),
-						btn.parentElement,
-						btn.parentElement && btn.parentElement.parentElement
-					];
-					for (const c of refCands) {
-						if (!c) continue;
-						const cr = c.getBoundingClientRect();
-						if (cr.width > 100 && cr.height > 4 && cr.left < halfW) { box = cr; break; }
+					const ref = findSidebarBox();
+					if (!ref) {
+						if (!mount.warned) {
+							mount.warned = true;
+							console.warn("[dsh-term-panels] 归档面板未挂载：没找到侧栏容器");
+						}
+						root.style.display = "none";
+						return;
 					}
-					if (!box) box = r;
-					root.style.left = Math.round(box.left) + "px";
-					root.style.width = Math.round(box.width) + "px";
-					root.style.bottom = Math.round(window.innerHeight - r.top + 6) + "px";
-					root.style.maxHeight = Math.max(140, Math.round(r.top) - 80) + "px";
+					root.style.display = "";
+					try { watchSidebarResize(document.querySelector('[class*="sidebarCol"]')); } catch (e) {}
+					root.style.left = Math.round(ref.left) + "px";
+					root.style.width = Math.round(ref.width) + "px";
+					// 2026-10-20：跟随左下角账号头像——贴在头像上方 8px（恢复旧「设置」锚点观感）
+					const avatar = findAvatarBox(ref);
+					const bottomPx = avatar
+						? Math.max(8, Math.round(window.innerHeight - avatar.top + 8))
+						: 72;
+					root.style.bottom = bottomPx + "px";
+					// 2026-10-21 主需求：面板高度随内容撑开，只有顶到屏幕顶部附近才滚动。
+					// 可用高度 = 视口高度 - 底部偏移(贴着头像) - 顶部留白 20px
+					root.style.maxHeight = Math.max(160, window.innerHeight - bottomPx - 20) + "px";
 					root.style.overflow = "auto";
 				};
 				place();
 				if (!mount.listening) {
 					mount.listening = true;
 					try { window.addEventListener("resize", place); } catch (e) {}
-					// 侧边栏折叠/窗口布局变化时跟随（1s 一次，开销可忽略）
-					try { setInterval(place, 1000); } catch (e) {}
+					// 2026-10-21 主定：不用轮询。侧栏 DOM 变化时重算位置（rAF 合并同一帧）
+					// schedulePlace 已在上方 place 旁边定义（ResizeObserver 共用）
+					try {
+						const placeMo = new MutationObserver(() => schedulePlace());
+						placeMo.observe(document.body, { childList: true, subtree: true });
+					} catch (e) {}
 				}
 				return true;
 			}
@@ -1572,14 +920,19 @@ window.__ModuleLoader__.load({
 				boxShadow: "0 4px 16px rgba(0,0,0,.22)",
 				backdropFilter: "blur(4px)",
 				color: "var(--dsw-alias-label-primary)",
-				fontFamily: 'system-ui, "Segoe UI", sans-serif',
+				// 2026-10-20：界面字体设置移除后，HUD 固定用霞鹜文楷等宽 + 加粗（主指定试效果）
+				fontFamily: '"LXGW WenKai", "霞鹜文楷", sans-serif',
+				fontWeight: "600",
 				fontSize: "13px", lineHeight: "1.6",
 				cursor: "move", userSelect: "none",
 			});
 			const title = document.createElement("div");
 			Object.assign(title.style, {
-				fontWeight: "600", fontSize: "13px",
-				color: "var(--dsw-alias-label-secondary)",
+				fontFamily: '"LXGW WenKai", "霞鹜文楷", sans-serif',
+				// 2026-10-20 主定：标题 600 字重 + primary 色 + 14px
+				fontWeight: "600", fontSize: "14px",
+				color: "var(--dsw-alias-label-primary)",
+				textAlign: "center",   // 2026-10-20 主需求：标题居中
 				marginBottom: "4px",
 			});
 			title.textContent = "Token · 今日";
@@ -1618,18 +971,23 @@ window.__ModuleLoader__.load({
 					alignItems: "baseline",
 				});
 				const l = document.createElement("span");
-				l.style.color = "var(--dsw-alias-label-tertiary)";
+				// 2026-10-20 主定：标签 primary 色 + 600 字重
+				l.style.color = "var(--dsw-alias-label-primary)";
+				l.style.fontWeight = "600";
 				l.style.whiteSpace = "nowrap";
 				l.textContent = label;
 				const v = document.createElement("span");
-				v.style.fontFamily = 'Consolas, monospace';
-				v.style.color = valueColor || "var(--dsw-alias-label-primary)";
+				v.style.fontFamily = '"LXGW WenKai", "霞鹜文楷", sans-serif';   // 2026-10-20 主需求：HUD 文字统一霞鹜文楷
+				v.style.color = valueColor || "var(--dsw-alias-label-primary)";   // 2026-10-20 主定：数字用最显眼的一级色
 				v.style.textAlign = "left";   // 2026-09-05 数字列左对齐：起点统一成一线
+				v.style.transform = "translateX(5px)";   // 2026-10-20 主需求：中间列右移 5px
+				v.style.fontWeight = "500";              // 2026-10-20 主定：数字字重降一格
 				v.style.whiteSpace = "nowrap";
 				v.textContent = value;
 				const c = document.createElement("span");
-				c.style.fontFamily = 'Consolas, monospace';
-				c.style.color = costColor || "var(--dsw-alias-label-primary)";
+				c.style.fontFamily = '"LXGW WenKai", "霞鹜文楷", sans-serif';   // 2026-10-20 主需求：HUD 文字统一霞鹜文楷
+				c.style.color = costColor || "var(--dsw-alias-label-primary)";   // 2026-10-20 主定：数字用最显眼的一级色
+				c.style.fontWeight = "500";              // 2026-10-20 主定：金额字重降一格
 				c.style.textAlign = "right";
 				c.style.whiteSpace = "nowrap";
 				c.textContent = cost;
@@ -1638,21 +996,23 @@ window.__ModuleLoader__.load({
 				d.appendChild(c);
 				return d;
 			};
-			// 六项：输入(命中) / 输入(未命中) / 命中率 / 输出 / 今日消耗 / 余额（定稿 2026-08-17）
+			// 六项：输入(命中) / 输入(未命中) / 输出 / 命中率 / 今日消耗 / 余额（2026-10-20 命中率与输出互换）
 			// 平台接口：inputHit/inputMiss 官方拆分，金额按类型官方精确值；
 			// 回落本地日志时命中=cacheRead，未命中=input-cacheRead，无金额
 			const hitTotal = state.inputHit !== undefined ? state.inputHit + state.inputMiss : state.input + state.cacheRead;
 			const hit = state.inputHit !== undefined ? state.inputHit : state.cacheRead;
-			const hitRate = hitTotal > 0 ? Math.round(hit / hitTotal * 100) : 0;
+			// 2026-10-17 主定：命中率保留一位小数（99.5% 而不是 99%）
+			const hitRate = hitTotal > 0 ? (hit / hitTotal * 100).toFixed(1) : "0.0";
 			const money = (n) => (n !== undefined && n !== null ? "¥" + Number(n).toFixed(1) : "—");
 			hud.grid.appendChild(row("命中", fmt(hit), money(state.inputHitCost)));
 			hud.grid.appendChild(row("未命中", fmt(hitTotal - hit), money(state.inputMissCost)));
-			hud.grid.appendChild(row("命中率", hitRate + "%", "—"));
-			hud.grid.appendChild(row("输出", fmt(state.output), money(state.outputCost)));
+			hud.grid.appendChild(row("输出", fmt(state.output), money(state.outputCost)));   // 2026-10-20 主需求：输出上移
+			hud.grid.appendChild(row("命中率", hitRate + "%", "—"));                         // 2026-10-20 主需求：命中率下移
 			// 高峰/空闲状态：DeepSeek 峰谷定价（官网：工作日高峰=北京时间 9:00-12:00、14:00-18:00，
 			// 其余为空闲；2026-09-01 调价后周末全天为优惠/空闲时段），高峰红色显示（2026-08-19/09-01 要求）
 			const peak = isDeepSeekPeak();
-			hud.grid.appendChild(row("花费", peak ? "高峰" : "空闲", state.cost !== null ? "¥" + state.cost.toFixed(1) : "—", peak ? "#f85149" : undefined));
+			// 2026-10-20 主需求：空闲用浅蓝色，高峰保持红色
+			hud.grid.appendChild(row("花费", peak ? "高峰" : "空闲", state.cost !== null ? "¥" + state.cost.toFixed(1) : "—", peak ? "#f85149" : "#2f7ae5"));
 			// 余额 < 5 元红色警示（2026-08-19 要求）
 			const bal = state.balance !== null ? parseFloat(state.balance) : null;
 			hud.grid.appendChild(row("余额", "—", bal !== null ? "¥" + Number(bal).toFixed(1) : "…", undefined, bal !== null && bal < 5 ? "#f85149" : undefined));
@@ -1728,7 +1088,7 @@ window.__ModuleLoader__.load({
 				.finally(() => renderHud(hud, state));
 		}
 
-				// ========== 左缘消息大纲条（当前会话我的消息，hover 展开） ==========
+				// ========== 右缘消息大纲条（当前会话我的消息，hover 展开） ==========
 		// 2026-08-17 定稿（单元素设计，v1 基底）：横杠即面板——平时一列细横杠
 		// （每条=我的一条消息），hover 同一元素展开为完整大纲（横杠+行号+文本同一行，
 		// 天然垂直对齐）；位置：对话区滚动容器左内缘+4；最多显示 10 条（最近 10 条，
@@ -1748,7 +1108,7 @@ window.__ModuleLoader__.load({
 			const box = document.createElement("div");
 			box.id = OUTLINE_RAIL_ID;
 			Object.assign(box.style, {
-				position: "fixed", left: "0", top: "50%",
+				position: "fixed", right: "0", top: "50%",
 				transform: "translateY(-50%)", zIndex: "1000",   // 2026-08-27：降到菜单(1100)/对话框(1200)之下，菜单可覆盖大纲
 				display: "flex", flexDirection: "column", gap: "0",
 				padding: "6px", borderRadius: "10px",
@@ -2114,7 +1474,7 @@ window.__ModuleLoader__.load({
 				if (!box.contains(e.relatedTarget)) updateExpanded(false);
 			});
 
-			// ---- 位置：对话区滚动容器左内缘+4（resize 时更新，不轮询） ----
+			// ---- 位置：对话区滚动容器右内缘+4（resize 时更新，不轮询） ----
 			function placeOutline() {
 				const root = findChatRoot();
 				if (!root) return;
@@ -2122,7 +1482,8 @@ window.__ModuleLoader__.load({
 				try {
 					const r = container.getBoundingClientRect();
 					if (r.width > 0) {
-						box.style.left = Math.max(0, r.left + 4) + "px";
+						box.style.right = Math.max(0, window.innerWidth - r.right + 4) + "px";
+						box.style.left = "auto";
 						box.style.visibility = "visible";
 					}
 				} catch (e) {}
@@ -2334,9 +1695,10 @@ window.__ModuleLoader__.load({
 									btn.style.display = "none";
 									setTimeout(() => location.reload(), 1800);
 								} else {
-									status.textContent = "✅ 已更新到 " + (d.local || "最新版") + "\n正在打开终端执行 sudo 重启…";
+									status.textContent = "✅ 已更新到 " + (d.local || "最新版")
+										+ "\n请手动重启服务：sudo systemctl restart dsh-web";
 									btn.style.display = "none";
-									typeSudoRestart(status);
+									watchUpdateApplied(status);
 								}
 							} else {
 								status.textContent = "❌ 更新失败：" + ((d && d.error) || "未知错误") + "\n可手动执行：npm install -g @deepseek-ai/dsh";
@@ -2351,54 +1713,33 @@ window.__ModuleLoader__.load({
 						});
 				};
 			}
-			// 打开终端面板并预输入 sudo 重启命令（2026-08-19 要求：等用户在终端输 sudo 密码）
-			function typeSudoRestart(statusEl) {
-				ensureTerminal(termState, termHost);
-				openPanel(TERM_PANEL_ID);
-				let tries = 0;
-				const timer = setInterval(() => {
-					const s = window.__dshTermState;
-					tries++;
-					if (s && s.term && s.ws && s.ws.readyState === WebSocket.OPEN) {
-						clearInterval(timer);
-						s.term.paste("sudo systemctl restart dsh-web");
-						// 回车走 WS 直发（paste 会包 bracketed paste 包装，\r 变普通字符不执行；2026-08-19 实测少回车）
-						setTimeout(() => {
-							const st = window.__dshTermState;
-							if (st && st.ws && st.ws.readyState === WebSocket.OPEN) st.ws.send("\r");
-						}, 250);
-						if (statusEl) statusEl.textContent += "\n请在终端输入 sudo 密码…";
-						// 2026-08-20 用户要求：手动重启完成后自动刷新页面。
-						// 轮询版本接口：hasUpdate 变 false（本地=最新，更新已生效）且 dsh-web 页面可访问时自动刷新；
-						// 轮询 3081（独立进程，dsh-web 重启不影响），超时 6 分钟停止等待。
-						let pollTries = 0;
-						const pollTimer = setInterval(() => {
-							pollTries++;
-							fetch("http://127.0.0.1:3081/api/dsh-version", { mode: "cors" })
-								.then((r) => (r.ok ? r.json() : Promise.reject(r.status)))
-								.then((d) => {
-									if (d && d.local && d.latest && !d.hasUpdate) {
-										fetch(location.origin + "/", { cache: "no-store" })
-											.then((r) => {
-												if (r.ok) {
-													clearInterval(pollTimer);
-													if (statusEl) statusEl.textContent += "\n✅ 更新已生效，页面即将刷新…";
-													setTimeout(() => location.reload(), 1200);
-												}
-											})
-											.catch(() => {});
-									} else if (pollTries > 120) {
-										clearInterval(pollTimer);
-										if (statusEl) statusEl.textContent += "\n⏳ 等待超时，请手动刷新页面";
-									}
-								})
-								.catch(() => {});
-						}, 3000);
-					} else if (tries > 40) {
-						clearInterval(timer);
-						if (statusEl) statusEl.textContent += "\n⚠ 终端未就绪，请手动执行：sudo systemctl restart dsh-web";
-					}
-				}, 300);
+			// 更新安装完成后等待服务重启生效，页面自动刷新。
+			// 轮询版本接口：hasUpdate 变 false（本地=最新）且 dsh-web 页面可访问时自动刷新；
+			// 轮询 3081（独立进程，dsh-web 重启不影响），超时 6 分钟停止等待。
+			function watchUpdateApplied(statusEl) {
+				let pollTries = 0;
+				const pollTimer = setInterval(() => {
+					pollTries++;
+					fetch("http://127.0.0.1:3081/api/dsh-version", { mode: "cors" })
+						.then((r) => (r.ok ? r.json() : Promise.reject(r.status)))
+						.then((d) => {
+							if (d && d.local && d.latest && !d.hasUpdate) {
+								fetch(location.origin + "/", { cache: "no-store" })
+									.then((r) => {
+										if (r.ok) {
+											clearInterval(pollTimer);
+											if (statusEl) statusEl.textContent += "\n✅ 更新已生效，页面即将刷新…";
+											setTimeout(() => location.reload(), 1200);
+										}
+									})
+									.catch(() => {});
+							} else if (pollTries > 120) {
+								clearInterval(pollTimer);
+								if (statusEl) statusEl.textContent += "\n⏳ 等待超时，请手动刷新页面";
+							}
+						})
+						.catch(() => {});
+				}, 3000);
 			}
 			setTimeout(checkDshUpdate, 2500);
 

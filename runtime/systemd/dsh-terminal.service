@@ -1,5 +1,5 @@
 [Unit]
-Description=DSH Terminal Server (port 3081, DSH Pet)
+Description=DSH Local Service (port 3081, DSH Pet)
 Documentation=https://github.com/chongfengdy-dev/dsh-pet-client-kde
 After=network.target
 

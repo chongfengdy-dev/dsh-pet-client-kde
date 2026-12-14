@@ -1,5 +1,7 @@
 #include "kwinbridge.h"
 
+#include "dshlauncher.h"
+
 #include <QDBusConnection>
 #include <QDBusInterface>
 #include <QDBusReply>
@@ -25,16 +27,20 @@ const char *kCommandPlugin = "dshpet-cmd";
 const char *kCmdToggle = R"JS(
 function isDsh(w) {
     var rc = String(w.resourceClass || "");
+    var cap = String(w.caption || "");
     if (rc.indexOf("dsh-pet") >= 0) return false;
-    if (!/harness/i.test(String(w.caption || ""))) return false;
-    return /^(chrome|chromium|microsoft-edge|brave|vivaldi|opera|firefox)/i.test(rc);
+    if (!/^(chrome|chromium|microsoft-edge|brave|vivaldi|opera|firefox)/i.test(rc)) return false;
+    if (/harness/i.test(cap)) return true;
+    // dsh-web 没起时 PWA 窗口会变成错误页（标题不再含 Harness），
+    // 但 class 仍是 chrome-<appid>-Default 且标题带本机地址 → 照样认
+    return /^__DSH_PWA_CLASS__$/i.test(rc);
 }
 function list() { return workspace.windowList ? workspace.windowList() : workspace.clientList(); }
 function find() {
     var l = list(), fb = null;
     for (var i = 0; i < l.length; i++) {
         if (!isDsh(l[i])) continue;
-        if (/^chrome-[a-z]+-default$/i.test(String(l[i].resourceClass))) return l[i];
+        if (/^__DSH_PWA_CLASS__$/i.test(String(l[i].resourceClass))) return l[i];
         if (!fb) fb = l[i];
     }
     return fb;
@@ -54,15 +60,19 @@ if (w) {
 const char *kCmdActivate = R"JS(
 function isDsh(w) {
     var rc = String(w.resourceClass || "");
+    var cap = String(w.caption || "");
     if (rc.indexOf("dsh-pet") >= 0) return false;
-    if (!/harness/i.test(String(w.caption || ""))) return false;
-    return /^(chrome|chromium|microsoft-edge|brave|vivaldi|opera|firefox)/i.test(rc);
+    if (!/^(chrome|chromium|microsoft-edge|brave|vivaldi|opera|firefox)/i.test(rc)) return false;
+    if (/harness/i.test(cap)) return true;
+    // dsh-web 没起时 PWA 窗口会变成错误页（标题不再含 Harness），
+    // 但 class 仍是 chrome-<appid>-Default 且标题带本机地址 → 照样认
+    return /^__DSH_PWA_CLASS__$/i.test(rc);
 }
 function list() { return workspace.windowList ? workspace.windowList() : workspace.clientList(); }
 var l = list(), fb = null;
 for (var i = 0; i < l.length; i++) {
     if (!isDsh(l[i])) continue;
-    if (/^chrome-[a-z]+-default$/i.test(String(l[i].resourceClass))) { fb = l[i]; break; }
+    if (/^__DSH_PWA_CLASS__$/i.test(String(l[i].resourceClass))) { fb = l[i]; break; }
     if (!fb) fb = l[i];
 }
 if (fb) { if (fb.minimized) fb.minimized = false; workspace.activeWindow = fb; print("dsh-pet: cmd activate"); }
@@ -71,18 +81,25 @@ if (fb) { if (fb.minimized) fb.minimized = false; workspace.activeWindow = fb; p
 const char *kCmdClose = R"JS(
 function isDsh(w) {
     var rc = String(w.resourceClass || "");
+    var cap = String(w.caption || "");
     if (rc.indexOf("dsh-pet") >= 0) return false;
-    if (!/harness/i.test(String(w.caption || ""))) return false;
-    return /^(chrome|chromium|microsoft-edge|brave|vivaldi|opera|firefox)/i.test(rc);
+    if (!/^(chrome|chromium|microsoft-edge|brave|vivaldi|opera|firefox)/i.test(rc)) return false;
+    if (/harness/i.test(cap)) return true;
+    // dsh-web 没起时 PWA 窗口会变成错误页（标题不再含 Harness），
+    // 但 class 仍是 chrome-<appid>-Default 且标题带本机地址 → 照样认
+    return /^__DSH_PWA_CLASS__$/i.test(rc);
 }
 function list() { return workspace.windowList ? workspace.windowList() : workspace.clientList(); }
-var l = list(), target = null;
+var l = list(), n = 0;
 for (var i = 0; i < l.length; i++) {
     if (!isDsh(l[i])) continue;
-    if (/^chrome-[a-z]+-default$/i.test(String(l[i].resourceClass))) { target = l[i]; break; }
-    if (!target) target = l[i];
+    // KWin 6.8 的窗口对象只有 closeWindow()，没有 close()——用错方法只会
+    // 在 journal 里报 "Property 'close' is not a function"，窗口一个都不会关
+    // （2026-11-02 主实测，三个 PWA 就是这样堆起来的）。这里关掉所有匹配窗口。
+    l[i].closeWindow();
+    n++;
 }
-if (target) { target.close(); print("dsh-pet: cmd close"); }
+print("dsh-pet: cmd close n=" + n);
 )JS";
 
 // 请求/清除「任务栏注意」（KDE demandsAttention：任务栏条目高亮闪动）。
@@ -90,9 +107,13 @@ if (target) { target.close(); print("dsh-pet: cmd close"); }
 const char *kCmdAttentionBody = R"JS(
 function isDsh(w) {
     var rc = String(w.resourceClass || "");
+    var cap = String(w.caption || "");
     if (rc.indexOf("dsh-pet") >= 0) return false;
-    if (!/harness/i.test(String(w.caption || ""))) return false;
-    return /^(chrome|chromium|microsoft-edge|brave|vivaldi|opera|firefox)/i.test(rc);
+    if (!/^(chrome|chromium|microsoft-edge|brave|vivaldi|opera|firefox)/i.test(rc)) return false;
+    if (/harness/i.test(cap)) return true;
+    // dsh-web 没起时 PWA 窗口会变成错误页（标题不再含 Harness），
+    // 但 class 仍是 chrome-<appid>-Default 且标题带本机地址 → 照样认
+    return /^__DSH_PWA_CLASS__$/i.test(rc);
 }
 function list() { return workspace.windowList ? workspace.windowList() : workspace.clientList(); }
 var ON = __ON__;
@@ -119,6 +140,9 @@ KWinBridge::KWinBridge(QObject *parent)
     QDir().mkpath(m_dir);
     m_kwinScriptPath = m_dir + QStringLiteral("/dshpet-kwin.js");
     m_cmdScriptPath = m_dir + QStringLiteral("/dshpet-cmd.js");
+
+    // DSH PWA 的窗口 class（chrome-<appid>-Default），注入 KWin 脚本用于精确识别
+    m_pwaClass = DshLauncher::pwaWindowClass();
 
     m_busOk = QDBusConnection::sessionBus().isConnected();
 }
@@ -159,12 +183,18 @@ void KWinBridge::install()
 
 void KWinBridge::writeScript(const QString &path, const QString &body)
 {
+    // 把 DSH PWA 的窗口 class 注入脚本：断连后 PWA 标题会变成错误页，
+    // 只靠 caption 认不出窗口，必须用精确的 resourceClass（2026-11-02 主实测）。
+    QString text = body;
+    text.replace(QStringLiteral("__DSH_PWA_CLASS__"),
+                 m_pwaClass.isEmpty() ? QStringLiteral("dsh-no-pwa") : m_pwaClass);
+
     QFile f(path);
     if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
         qWarning("dsh-pet: 无法写入脚本 %s", qPrintable(path));
         return;
     }
-    f.write(body.toUtf8());
+    f.write(text.toUtf8());
     f.close();
     f.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner);
 }
@@ -233,9 +263,11 @@ void KWinBridge::activateDshWindow()
     runCommand(QString::fromLatin1(kCmdActivate));
 }
 
-void KWinBridge::closeDshWindow()
+void KWinBridge::closeDshWindow(bool force)
 {
-    if (!m_available || !m_dshExists)
+    if (!m_available)
+        return;
+    if (!m_dshExists && !force)
         return;
     runCommand(QString::fromLatin1(kCmdClose));
 }

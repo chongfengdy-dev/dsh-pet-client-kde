@@ -13,11 +13,17 @@
 
 var DSH_CAPTION = /harness/i;                           // 页面标题固定含 Harness
 var DSH_CLASS = /^(chrome|chromium|microsoft-edge|brave|vivaldi|opera|firefox)/i;
-var PWA_CLASS = /^chrome-[a-z]+-default$/i;             // PWA 独立窗口：chrome-<appid>-Default
+var PWA_CLASS = /^__DSH_PWA_CLASS__$/i;   // 客户端注入 DSH PWA 的 class（chrome-<appid>-Default）
 
 function isDsh(w) {
-    if (!DSH_CAPTION.test(String(w.caption || ""))) return false;
-    return DSH_CLASS.test(String(w.resourceClass || ""));
+    var cap = String(w.caption || "");
+    var rc = String(w.resourceClass || "");
+    if (!DSH_CLASS.test(rc)) return false;
+    if (DSH_CAPTION.test(cap)) return true;
+    // dsh-web 没起时 PWA 窗口会变成错误页（标题不再含 Harness），
+    // 用客户端注入的 PWA class（chrome-<appid>-Default）精确识别，
+    // 否则自动启动服务后旧窗口不会被关掉重开（2026-11-02 主实测发现）。
+    return PWA_CLASS.test(rc);
 }
 
 function windowList() {

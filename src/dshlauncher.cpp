@@ -95,6 +95,17 @@ QString DshLauncher::bootUrl()
     return QLatin1String(kWebUrl);
 }
 
+QString DshLauncher::tokenFilePath()
+{
+    const QStringList candidates = tokenFileCandidates();
+    for (const QString &path : candidates) {
+        if (QFileInfo::exists(path))
+            return path;
+    }
+    // 都还不存在：返回常规位置（dsh-web-token-sync 插件默认写这里）
+    return QDir::homePath() + QStringLiteral("/.dsh/") + QLatin1String(kTokenFile);
+}
+
 QString DshLauncher::findPwaDesktopFile()
 {
     // PWA 安装后浏览器会在用户级 applications 目录生成 .desktop；
@@ -117,6 +128,25 @@ QString DshLauncher::findPwaDesktopFile()
         }
     }
     return {};
+}
+
+QString DshLauncher::pwaWindowClass()
+{
+    const QString desktop = findPwaDesktopFile();
+    if (desktop.isEmpty())
+        return {};
+
+    // 文件名形如 chrome-<appid>-Default.desktop；resourceClass 是 chrome-<appid>-Default
+    const QString base = QFileInfo(desktop).fileName();
+    const QString prefix = QStringLiteral("chrome-");
+    const QString suffix = QStringLiteral("-Default.desktop");
+    if (!base.startsWith(prefix) || !base.endsWith(suffix))
+        return {};
+    const QString appId = base.mid(prefix.size(),
+                                   base.size() - prefix.size() - suffix.size());
+    if (appId.isEmpty())
+        return {};
+    return QStringLiteral("chrome-") + appId.toLower() + QStringLiteral("-default");
 }
 
 bool DshLauncher::openDsh(QString *howLaunched)

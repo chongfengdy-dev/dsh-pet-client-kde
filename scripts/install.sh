@@ -4,7 +4,7 @@
 # 做五件事：
 #   1. 检查依赖（Qt6 运行时、构建工具、node/npm、python3）
 #   2. 构建并安装托盘客户端（--no-client 可跳过）
-#   3. 安装 terminal-server 的 npm 依赖（3081 服务）
+#   3. 安装 3081 辅助服务的 npm 依赖
 #   4. 写 dsh profile 配置（插件 link: 声明 + bundles + pet-state 挂载）
 #   5. 生成并启用 systemd user 单元（--no-services 可跳过）
 #
@@ -113,8 +113,8 @@ else
     cat > "$APPS/dsh-pet.desktop" <<EOF
 [Desktop Entry]
 Type=Application
-Name=DSH Tray
-Name[zh_CN]=DSH 托盘
+Name=DSH Client
+Name[zh_CN]=DSH 客户端
 Comment=DeepSeek Harness tray status indicator
 Comment[zh_CN]=DeepSeek Harness 托盘状态指示器
 Exec=$BIN/dsh-pet-client
@@ -136,7 +136,7 @@ EOF
 fi
 
 # ─────────────────────────────────────────────────────────────
-step "3/5 安装 3081 终端服务依赖"
+step "3/5 安装 3081 辅助服务依赖"
 
 TS="$HERE/runtime/terminal-server"
 if [ -f "$TS/package.json" ]; then
@@ -146,7 +146,7 @@ if [ -f "$TS/package.json" ]; then
     printf '  [dry] (cd %s && npm install)\n' "$TS"
   else
     ( cd "$TS" && npm install --no-audit --no-fund )
-    ok "已安装 terminal-server 依赖"
+    ok "已安装 3081 辅助服务依赖"
   fi
 else
   warn "未找到 $TS/package.json"

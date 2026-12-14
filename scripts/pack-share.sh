@@ -9,11 +9,11 @@
 #   4. 说明文档一律 .md
 #
 # 用法：
-#   ./pack-share.sh 1.1                    # 输出到仓库 dist/
-#   ./pack-share.sh 1.1 /path/to/output    # 指定输出目录
+#   ./pack-share.sh 1.2                    # 输出到仓库 dist/
+#   ./pack-share.sh 1.2 /path/to/output    # 指定输出目录
 set -euo pipefail
 
-VERSION="${1:?用法: pack-share.sh <版本号，如 1.1> [输出目录]}"
+VERSION="${1:?用法: pack-share.sh <版本号，如 1.2> [输出目录]}"
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 OUTDIR="${2:-$HERE/dist}"
 NAME="DSH-Pet-Linux-v$VERSION"
@@ -27,7 +27,7 @@ rm -rf "$STAGE" "$ARCHIVE"
 mkdir -p "$STAGE"
 
 # ── 2. 收文件 ────────────────────────────────────────────────
-INCLUDE=(src assets plugins runtime scripts CMakeLists.txt README.md 使用说明.md CHANGELOG.md LICENSE 安装.sh)
+INCLUDE=(src assets plugins runtime scripts CMakeLists.txt README.md CHANGELOG.md LICENSE 安装.sh)
 for item in "${INCLUDE[@]}"; do
   [ -e "$HERE/$item" ] || { echo "  ⚠️  缺少 $item，跳过"; continue; }
   cp -r "$HERE/$item" "$STAGE/"

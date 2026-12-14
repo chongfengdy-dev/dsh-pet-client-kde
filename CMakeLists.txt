@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(dsh-pet-client VERSION 1.1.0 LANGUAGES CXX)
+project(dsh-pet-client VERSION 1.2.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -22,6 +22,7 @@ qt_add_executable(dsh-pet-client
     src/singleinstance.h src/singleinstance.cpp
     src/autostart.h      src/autostart.cpp
     src/dshlauncher.h    src/dshlauncher.cpp
+    src/systemdwatch.h   src/systemdwatch.cpp
 )
 
 # 鲸鱼像素素材（80x80 BGRA 预乘，与 Windows 版共用同一套 bin）

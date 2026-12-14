@@ -1,9 +1,8 @@
 #!/usr/bin/env node
-// DSH-Pet-Client 集成终端服务
-// 架构：express(静态页面) + ws(终端 IO 通道) + node-pty(bash 真 PTY)
-// 端口 3081，只绑定 127.0.0.1（WSL 内部回环；Windows 客户端经 WSL2 localhost
-// 转发访问，与 3080 dsh-web 同一原理）。
-// 安全说明：自用版仅绑回环地址；如需对外暴露必须加 token 校验（见 TODO）。
+// DSH-Pet-Client 本地辅助服务（3081）
+// Token HUD 数据（余额/今日用量/平台用量）、宠物状态、会话归档删除、大纲历史、
+// dsh 版本检查与一键更新。终端功能已于 2026-11-10 移除（改用 dsh 自带终端）。
+// 只绑定 127.0.0.1；自用版无需 token。
 'use strict';
 
 const path = require('path');
@@ -11,24 +10,11 @@ const os = require('os');
 const fs = require('fs');
 const http = require('http');
 const express = require('express');
-const { WebSocketServer } = require('ws');
-const pty = require('node-pty');
 
 const PORT = 3081;
 const HOST = '127.0.0.1';
 
 const app = express();
-// no-store：终端页面每次重开都取最新版（WebView2 会缓存静态资源，
-// 之前改完页面侧仍显示旧版很可能就是缓存）
-app.use(express.static(path.join(__dirname, 'public'), {
-  setHeaders: (res) => {
-    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
-  },
-}));
-// xterm.js 前端库（npm 包本地托管，离线可用）
-app.use('/vendor/xterm', express.static(path.join(__dirname, 'node_modules/@xterm/xterm/lib')));
-app.use('/vendor/xterm/css', express.static(path.join(__dirname, 'node_modules/@xterm/xterm/css')));
-app.use('/vendor/fit', express.static(path.join(__dirname, 'node_modules/@xterm/addon-fit/lib')));
 
 // ---------- DeepSeek 余额代理（Token HUD 用） ----------
 // 读 ~/.dsh/.credentials.yaml 的 DEEPSEEK_API_KEY，调 /user/balance；
@@ -56,32 +42,6 @@ app.use('/api', (req, res, next) => {
   next();
 });
 app.use(express.json({ limit: '20mb' }));   // 20MB：宠物状态小请求 + 图片 base64 上传
-
-// ---------- 终端图片背景（上传 + 静态托管） ----------
-// 插件设置面板选图 → POST base64 → 存 backgrounds/ → termHost 背景引用
-const BG_DIR = path.join(__dirname, 'backgrounds');
-fs.mkdirSync(BG_DIR, { recursive: true });
-app.use('/backgrounds', express.static(BG_DIR, {
-  setHeaders: (res) => {
-    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
-  },
-}));
-app.post('/api/background', (req, res) => {
-  const { data, ext } = req.body || {};
-  if (!data || !ext) return res.status(400).json({ error: 'missing data/ext' });
-  const allowed = ['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp'];
-  if (!allowed.includes(String(ext).toLowerCase())) {
-    return res.status(400).json({ error: 'unsupported type' });
-  }
-  const buf = Buffer.from(String(data), 'base64');
-  if (buf.length === 0 || buf.length > 15 * 1024 * 1024) {
-    return res.status(400).json({ error: 'invalid or too large' });
-  }
-  const file = 'bg.' + String(ext).toLowerCase();
-  fs.writeFileSync(path.join(BG_DIR, file), buf);
-  console.log(`[term] background updated: ${file} (${buf.length} bytes)`);
-  res.json({ url: '/backgrounds/' + file });
-});
 
 // ---------- 宠物状态（dsh web 插件 → 客户端 Nim） ----------
 // pet: 'blue'（终端收起，默认）| 'black'（终端打开）| 'orange'（提问/授权，心跳闪烁）
@@ -135,29 +95,9 @@ function writePetStateFile() {
   try {
     fs.writeFileSync(PET_STATE_FILE, JSON.stringify(petState), 'utf8');
   } catch (e) {
-    console.log('[term] pet-state file write failed:', e.message);
+    console.log('[dsh-hud] pet-state file write failed:', e.message);
   }
 }
-// ---------- 终端状态持久化（设置/几何存服务端文件，跨重启保留） ----------
-// 背景：WebView2 缓存目录（webui 随机/固定问题）不可靠，2026-08-16 定稿——
-// 设置与面板几何存 WSL 服务端文件，插件启动读、改动写，彻底持久
-const TERM_STATE_FILE = path.join(__dirname, 'term-state.json');
-app.get('/api/term-state', (req, res) => {
-  try {
-    const data = fs.readFileSync(TERM_STATE_FILE, 'utf8');
-    res.json(JSON.parse(data));
-  } catch (e) {
-    res.json(null);   // 首次/异常 → 默认
-  }
-});
-app.post('/api/term-state', (req, res) => {
-  try {
-    fs.writeFileSync(TERM_STATE_FILE, JSON.stringify(req.body || {}), 'utf8');
-    res.json({ ok: true });
-  } catch (e) {
-    res.status(500).json({ error: e.message });
-  }
-});
 app.get('/api/pet-state', (req, res) => res.json(petState));
 app.post('/api/pet-state', (req, res) => {
   const pet = req.body && req.body.pet;
@@ -592,10 +532,10 @@ function autoRefreshPlatformToken() {
       (err, stdout) => {
         platformTokenRefreshing = false;
         if (!err) {
-          console.log('[term] platform token auto-refreshed:', String(stdout).trim());
+          console.log('[dsh-hud] platform token auto-refreshed:', String(stdout).trim());
           resolve(true);
         } else {
-          console.log('[term] platform token refresh failed:', String(err.message || err).slice(0, 200));
+          console.log('[dsh-hud] platform token refresh failed:', String(err.message || err).slice(0, 200));
           resolve(false);
         }
       });
@@ -707,7 +647,7 @@ async function refreshPlatformUsage() {
   } catch (e) {
     // token 失效（401/403）→ 自动刷新后重试一次（2026-08-25 用户要求：不手动 F12）
     if (e && e.authFailed) {
-      console.log('[term] platform token invalid -> auto refresh & retry');
+      console.log('[dsh-hud] platform token invalid -> auto refresh & retry');
       const ok = await autoRefreshPlatformToken();
       if (ok) {
         try {
@@ -743,46 +683,7 @@ app.get('/api/platform-usage', (req, res) => {
 });
 
 const server = http.createServer(app);
-const wss = new WebSocketServer({ server, path: '/ws' });
-
-// 终端会话：ws 连接建立时 spawn bash，断开时销毁
-wss.on('connection', (ws) => {
-  const term = pty.spawn(process.env.SHELL || 'bash', [], {
-    name: 'xterm-256color',
-    cols: 80,
-    rows: 24,
-    cwd: os.homedir(),
-    env: Object.assign({}, process.env, { TERM: 'xterm-256color' }),
-  });
-  console.log(`[term] connected, pid=${term.pid}`);
-
-  term.onData((data) => {
-    if (ws.readyState === ws.OPEN) ws.send(data);
-  });
-  term.onExit(({ exitCode }) => {
-    console.log(`[term] exit pid=${term.pid} code=${exitCode}`);
-    ws.close();
-  });
-
-  ws.on('message', (msg) => {
-    const data = String(msg);
-    // resize 指令（NUL 前缀避免与终端输入冲突）：\x00resize:{cols}:{rows}
-    const rm = data.match(/^\x00resize:(\d+):(\d+)$/);
-    if (rm) {
-      term.resize(parseInt(rm[1], 10), parseInt(rm[2], 10));
-      return;
-    }
-    term.write(data);
-  });
-
-  ws.on('close', () => {
-    term.kill();
-  });
-  ws.on('error', () => {
-    term.kill();
-  });
-});
 
 server.listen(PORT, HOST, () => {
-  console.log(`[dsh-terminal] listening on http://${HOST}:${PORT} (pid=${process.pid})`);
+  console.log(`[dsh-hud] listening on http://${HOST}:${PORT} (pid=${process.pid})`);
 });

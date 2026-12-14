@@ -17,8 +17,13 @@ struct ModeScriptInfo {
 
 /// 认证引导 URL：token 文件有效则带 ?token=，否则回落干净 URL
 QString bootUrl();
+/// 实际生效的 token 文件路径（客户端监听它判断 dsh-web 是否已写出新 token）
+QString tokenFilePath();
 /// 找到的 PWA 桌面项（空 = 未安装 PWA）
 QString findPwaDesktopFile();
+/// DSH PWA 窗口的 KWin resourceClass（chrome-<appid>-Default，小写）；
+/// 找不到 PWA 时返回空。用于精确识别断连后标题已变的 PWA 窗口。
+QString pwaWindowClass();
 /// 拉起对话界面：优先 PWA，回落默认浏览器。返回 true 表示已发出启动请求
 bool openDsh(QString *howLaunched = nullptr);
 /// 定位模式切换脚本（优先 Linux 原生版；WSL 版需要 sudo，只能给用户复制指令）

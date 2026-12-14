@@ -34,7 +34,8 @@ public:
     /// 明确激活对话窗口（不切换）
     void activateDshWindow();
     /// 关闭对话窗口（退出客户端时使用，对应 Windows 版的 WM_CLOSE）
-    void closeDshWindow();
+    /// force=true 时忽略已知的窗口状态，让脚本重新扫描后再关（状态可能滞后）
+    void closeDshWindow(bool force = false);
 
     /// 设置任务栏提醒模式（由 PetApp 在状态变化时调用，脚本按需查询）
     void setAttentionMode(const QString &mode);
@@ -65,6 +66,7 @@ private:
     QString m_dir;
     QString m_kwinScriptPath;
     QString m_cmdScriptPath;
+    QString m_pwaClass;   ///< DSH PWA 的 KWin resourceClass（从 .desktop 解析，注入脚本）
     bool m_busOk = false;
     bool m_available = false;
     bool m_dshExists = false;
